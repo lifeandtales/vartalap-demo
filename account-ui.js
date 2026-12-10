@@ -9,8 +9,7 @@ const codeLifetime = 5 * 60_000;
 const pairLifetime = 10 * 60_000;
 const computerPreview = location.hash === '#link';
 const firstLaunchEntry = relayFirstLaunch && !new URLSearchParams(location.search).has('session') && !computerPreview;
-const hostedDesktopPreview = document.documentElement.dataset.vartalapPreview === 'desktop';
-const localDemoEntry = (hostedDesktopPreview || relayAndroidApp || relayIsLocalPreview(location)) && !relayFirstLaunch && !computerPreview && !relayConnectedAuth && !relayPhoneDemo;
+const localDemoEntry = (relayAndroidApp || relayIsLocalPreview(location)) && !relayFirstLaunch && !computerPreview && !relayConnectedAuth && !relayPhoneDemo;
 let relaySession = firstLaunchEntry ? null : relayStorage.session();
 let relayFlow;
 let pendingPair = null;
@@ -82,47 +81,33 @@ function relayPrefix(region) {
 }
 
 function relayWelcome(message = '') {
-  if (relayAndroidApp && relayConnectedAuth) {
-    relayShowConnectedEmail(false, '', message);
-    return;
-  }
   verificationGeneration++;
   relayFlow = null;
-  const directory = relayPhoneDemo ? relayStorage.directory() : null;
-  const fixedPhone = directory?.accounts[directory.phoneDemoAccountId]?.number;
-  const phone = fixedPhone || relayPhoneDraft.number;
   relayShowOnboarding({
-    eyebrow: relayPhoneDemo ? 'LOCAL PHONE LOGIN DEMO' : 'MESSAGES, CALLS & STORIES',
+    eyebrow: relayConnectedAuth ? 'LIVE MESSAGING' : relayPhoneDemo ? 'LOCAL PHONE LOGIN DEMO' : 'MESSAGES, CALLS & STORIES',
     title: 'Welcome to वार्तालाप',
-    description: relayPhoneDemo ? 'Enter the number you want to keep for this device’s demo account.' :
-      'Enter your phone number to create an account or pick up where you left off.',
-    content: relayForm('relay-phone-form', relayPhoneFields(relayPhoneDraft.region, phone), 'Continue') +
+    description: 'Enter your phone number to create an account or pick up where you left off.',
+    content: relayForm('relay-phone-form', relayPhoneFields(relayPhoneDraft.region, relayPhoneDraft.number),
+      relayConnectedAuth ? 'Send verification code' : 'Continue') +
       (relayPhoneDemo ? `<p class="auth-demo-note">${icon('lock')}<span>Demo sign-in accepts any six digits. The account stays on this device.</span></p>` :
-      relayConnectedAuth ? `<div class="onboarding-options">${relayAction('Use a test account', 'relay-live-email')}</div>
-        <p class="auth-demo-note">${icon('lock')}<span>Supabase sign-in preview. Chat history stays in this browser.</span></p>` :
+      relayConnectedAuth ? `<div class="onboarding-options">${relayAction('Sign in to an existing email account', 'relay-live-email')}</div>
+        <p class="auth-demo-note">${icon('lock')}<span>Your phone number is private. New accounts choose a username after verification.</span></p>` :
       `<div class="onboarding-options">${relayAction('Use a demo number', 'relay-sample')}
         ${relayAction('Link with phone', 'relay-show-pair')}</div>
       <p class="auth-demo-note">${icon('lock')}<span>Local preview. Verification codes appear here on screen.</span></p>`)
   });
-  if (fixedPhone) {
-    const input = onboarding.querySelector('#relay-phone');
-    input.readOnly = true;
-    relayUpdatePhonePrefix(input);
-  }
   if (message) relayFailure(message);
 }
 
 function relayShowConnectedEmail(create = false, email = '', message = '') {
   verificationGeneration++;
   relayFlow = null;
-  const heading = create ? 'Create your account' : relayAndroidApp ? 'Welcome to वार्तालाप' : 'Test live chat';
+  const heading = create ? 'Create your account' : 'Sign in with email';
   const description = create ? 'Use an email address you can access to confirm your account.' :
     'Sign in to send live messages to other वार्तालाप users.';
   const switchMode = create ? relayAction('Sign in instead', 'relay-live-email') :
-    relayAction('Create an account', 'relay-live-signup');
-  const back = relayAndroidApp ? relayAction('Try phone login demo', 'relay-phone-demo-mode') +
-    relayAction('Use offline demo', 'relay-offline-mode') :
-    relayAction('Back', 'relay-welcome');
+    relayOfficialAuth ? '' : relayAction('Create an account', 'relay-live-signup');
+  const back = relayAction('Use phone number', 'relay-welcome');
   relayShowOnboarding({
     eyebrow: 'LIVE MESSAGING',
     title: heading,
@@ -139,7 +124,7 @@ function relayShowConnectedEmail(create = false, email = '', message = '') {
 }
 
 async function relaySubmitConnectedEmail(form, create = false) {
-  if (!relayConnectedAuth) return;
+  if (!relayConnectedAuth || (create && relayOfficialAuth)) return;
   const data = new FormData(form);
   const email = data.get('email').trim();
   const password = data.get('password');
@@ -288,13 +273,20 @@ function relayShowWorkspace(session) {
   detail.replaceChildren();
   workspace.hidden = false;
   profileShortcut.hidden = false;
-  restoreDemo(relayStorage.data(session.accountId));
+  relayRestoreAccountData(session);
   render({keepScroll: false});
   if (relayConnectedAuth) {
     clearTimeout(connectedExpiryTimer);
     connectedExpiryTimer = setTimeout(() => relayLeaveSession('Your sign-in expired. Request a new code.'), Math.max(0, session.expiresAt - Date.now()));
     relayStartLiveChats(session);
   }
+}
+
+function relayRestoreAccountData(session, resetNavigation = true) {
+  const saved = relayStorage.data(session.accountId);
+  const account = relayCurrentAccount(relayStorage.directory(), session);
+  const name = account?.username || saved.profile?.name || account?.email?.split('@')[0];
+  restoreDemo(name ? {...saved, profile: {name, about: saved.profile?.about || ''}} : saved, resetNavigation);
 }
 
 function relayCompletePhoneSignIn(flow, confirmedDevice = false) {
@@ -304,9 +296,6 @@ function relayCompletePhoneSignIn(flow, confirmedDevice = false) {
       if (generation !== verificationGeneration) return {cancelled: true};
       if (flow.expires <= Date.now()) return {error: 'That code expired. Request another demo code.'};
       let account = relayAccountForNumber(directory, flow.number);
-      if (relayPhoneDemo && directory.phoneDemoAccountId && account?.id !== directory.phoneDemoAccountId) {
-        return {error: 'This device already has a fixed demo phone number.'};
-      }
       if (confirmedDevice && account?.id !== flow.accountId) {
         return {error: 'That account changed. Start sign-in again.'};
       }
@@ -316,7 +305,6 @@ function relayCompletePhoneSignIn(flow, confirmedDevice = false) {
       const created = !account;
       if (created) account = relayCreateAccount(directory, flow.number);
       account.previewOnly = relayPhoneDemo;
-      if (relayPhoneDemo) directory.phoneDemoAccountId = account.id;
       if (localDemoEntry) directory.previewAccountId = account.id;
       const session = relayAddDevice(account, relayStorage.client, relayLinkedLabel());
       return {created, session};
@@ -361,6 +349,8 @@ function relayCompleteConnectedSignIn(verify, identity, {codeFlow = false, creat
     if (!id || !verified.access_token || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
       return relayFailure('Supabase returned an incomplete sign-in. Request a new code.');
     }
+    const number = relayVerifiedPhone(verified.user);
+    if (codeFlow && number !== identity.number) return relayFailure('Supabase did not verify this phone number. Request a new code.');
     const session = await relayStorage.update(directory => {
       if (generation !== verificationGeneration) return null;
       if (!directory.accounts[id]) {
@@ -368,11 +358,100 @@ function relayCompleteConnectedSignIn(verify, identity, {codeFlow = false, creat
         relayStorage.saveData(id, {chats: {}, calls: [], stories: []});
       }
       const account = directory.accounts[id];
-      Object.assign(account, identity);
+      if (number) account.number = number;
+      if (identity.email) account.email = verified.user.email || identity.email;
       return {...relayAddDevice(account, relayStorage.client, relayLinkedLabel()), accessToken: verified.access_token, expiresAt};
     });
-    if (session && generation === verificationGeneration) relayStartSession(session, 'Signed in with Supabase');
+    if (session && generation === verificationGeneration) {
+      relaySession = session;
+      relayStorage.setSession(session);
+      await relayContinueConnectedSession(session, number, generation);
+    }
   });
+}
+
+async function relayContinueConnectedSession(session, number, generation) {
+  if (!number) {
+    if (relayActiveAccount()?.number) return relayLeaveSession('Verify your phone number again to continue.');
+    return relayStartSession(session);
+  }
+  await relayStorage.update(directory => {
+    const account = relayCurrentAccount(directory, session);
+    if (account) account.number = number;
+  });
+  if (generation !== verificationGeneration) return;
+  let username;
+  try {
+    username = await relayFetchPhoneUsername(session.accessToken, session.accountId);
+  } catch (error) {
+    if (generation !== verificationGeneration) return;
+    if (error.status === 401) return relayLeaveSession('Your verification expired. Request a new code.');
+    relayShowOnboarding({
+      eyebrow: 'ACCOUNT SETUP',
+      title: 'Could not load your username',
+      description: 'Your phone is verified. Try loading your account again.',
+      content: `<div class="onboarding-options">${relayAction('Try again', 'relay-retry-profile')}
+        ${relayAction('Use another number', 'relay-cancel-profile')}</div>`
+    });
+    return;
+  }
+  if (generation !== verificationGeneration) return;
+  if (!username) return relayShowUsername(number);
+  await relayCacheUsername(session, username);
+  if (generation === verificationGeneration) relayStartSession(session);
+}
+
+function relayShowUsername(number) {
+  relayShowOnboarding({
+    eyebrow: 'ACCOUNT SETUP',
+    title: 'Choose a username',
+    description: `Your username will be linked to <strong class="account-number">${escapeHtml(number)}</strong>. You can change it in Settings.`,
+    content: relayForm('relay-username-form', `
+      <label class="field-label" for="relay-username">Username</label>
+      <input class="text-field auth-input" id="relay-username" name="username"
+        autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="24" aria-describedby="relay-username-hint" required>
+      <p id="relay-username-hint" class="auth-hint">Start with a letter. Use 3–24 letters, numbers or underscores.</p>`, 'Create account') +
+      `<div class="onboarding-options">${relayAction('Use another number', 'relay-cancel-profile')}</div>`
+  });
+  onboarding.querySelector('h1').focus();
+}
+
+async function relayCacheUsername(session, username) {
+  await relayStorage.update(directory => {
+    const account = relayCurrentAccount(directory, session);
+    if (account) account.username = username;
+  });
+}
+
+async function relayUpdatePhoneUsername(form, rename) {
+  const session = relaySession;
+  if (!relayConnectedAuth || !session?.accessToken || !relayActiveAccount()?.number) return;
+  const requested = relayNormalizeUsername(new FormData(form).get('username'));
+  const feedback = form.querySelector('.auth-feedback');
+  feedback.textContent = '';
+  if (!requested) {
+    feedback.textContent = 'Use 3–24 letters, numbers or underscores, starting with a letter.';
+    return;
+  }
+  const submit = form.querySelector('[type="submit"]');
+  submit.disabled = true;
+  try {
+    const username = await relaySavePhoneUsername(session.accessToken, requested, rename);
+    if (relaySession !== session) return;
+    if (typeof username !== 'string' || relayNormalizeUsername(username) !== username) throw new Error('Invalid username response.');
+    await relayCacheUsername(session, username);
+    if (relaySession !== session) return;
+    if (!rename) return relayStartSession(session, 'Your account is ready');
+    state.profile = {name: username, about: new FormData(form).get('about').trim()};
+    saveDemo();
+    render();
+    announce('Profile saved');
+  } catch (error) {
+    if (relaySession === session) feedback.textContent = error.code === '23505' ? 'That username is taken. Choose another.' :
+      'Your username could not be saved. Try again.';
+  } finally {
+    if (submit.isConnected) submit.disabled = false;
+  }
 }
 
 function relaySubmitCode(form) {
@@ -438,15 +517,15 @@ function relayAccountSettings() {
   const account = relayActiveAccount();
   if (!account) return '';
   if (relayPhoneDemo) return `
-    <div class="setting-option"><span><strong>Fixed demo phone number</strong><small class="account-number">${escapeHtml(account.number)}</small></span></div>
+    <div class="setting-option"><span><strong>Demo phone number</strong><small class="account-number">${escapeHtml(account.number)}</small></span></div>
     <div class="setting-option"><span><strong>Sign out</strong><small>Return to phone demo sign-in.</small></span>${relayAction('Sign out', 'relay-sign-out-prompt')}</div>
-    ${relayAndroidApp ? `<div class="setting-option"><span><strong>Live messaging</strong><small>Open the separate connected account screen.</small></span>${relayAction('Open live messaging', 'relay-online-mode')}</div>` : ''}
   `;
   if (relayConnectedAuth) return `
-    <div class="setting-option"><span><strong>Signed in as</strong><small class="account-number">${escapeHtml(account.email || account.number || '')}</small></span></div>
+    ${account.username ? `<div class="setting-option"><span><strong>Username</strong><small>@${escapeHtml(account.username)}</small></span></div>` : ''}
+    <div class="setting-option"><span><strong>${account.number ? 'Verified phone number' : 'Signed in as'}</strong><small class="account-number">${escapeHtml(account.number || account.email || '')}</small></span></div>
     <div class="setting-option"><span><strong>Your account ID</strong><small>Share it with another tester to start a live chat.</small></span>
       ${relayAction('Copy ID', 'relay-copy-live-id')}</div>
-    <div class="setting-option"><span><strong>Sign out</strong><small>End this Supabase preview session.</small></span>
+    <div class="setting-option"><span><strong>Sign out</strong><small>Sign out on this device.</small></span>
       ${relayAction('Sign out', 'relay-sign-out-prompt')}</div>
     <p class="setting-description">Text is relayed through Supabase while members are online. Chat history stays ${relayAndroidApp ? 'on this device' : 'in this browser'}.</p>`;
   return `
@@ -456,8 +535,6 @@ function relayAccountSettings() {
       <input type="checkbox" class="switch" role="switch" id="relay-new-device-check" ${account.newDeviceCheck ? 'checked' : ''}></label>
     <div class="setting-option"><span><strong>Sign out</strong><small>Return to the welcome screen on this device.</small></span>
       ${relayAction('Sign out', 'relay-sign-out-prompt')}</div>
-    ${relayAndroidApp ? `<div class="setting-option"><span><strong>Live messaging</strong><small>Sign in to connect to another device.</small></span>
-      ${relayAction('Open live messaging', 'relay-online-mode')}</div>` : ''}
     <p class="setting-description">Account details and verification are simulated ${relayAndroidLayout ? 'on this device' : 'in this browser'}.</p>`;
 }
 
@@ -657,11 +734,10 @@ Object.assign(actions, {
     if (relayConnectedAuth) relayShowConnectedEmail();
   },
   'relay-live-signup': () => {
-    if (relayConnectedAuth) relayShowConnectedEmail(true);
+    if (relayConnectedAuth && !relayOfficialAuth) relayShowConnectedEmail(true);
   },
-  'relay-offline-mode': () => relayOpenNativeMode('offline'),
-  'relay-phone-demo-mode': () => relayOpenNativeMode('phone-demo'),
-  'relay-online-mode': () => relayOpenNativeMode(),
+  'relay-cancel-profile': () => relaySignOut(relaySession?.deviceId),
+  'relay-retry-profile': relayRestoreConnectedSession,
   'relay-copy-live-id': async () => {
     const id = relayActiveAccount()?.id;
     if (!relayConnectedAuth || !id) return;
@@ -712,6 +788,7 @@ Object.assign(formActions, {
   'relay-live-signup-form': form => relaySubmitConnectedEmail(form, true),
   'relay-new-phone-form': relaySubmitPhone,
   'relay-code-form': relaySubmitCode,
+  'relay-username-form': form => relayUpdatePhoneUsername(form, false),
   'relay-pin-form': form => {
     const flow = relayFlow;
     if (flow?.kind !== 'security' || new FormData(form).get('pin').trim() !== demoPin) return relayFailure('That PIN doesn’t match. Try the demo PIN shown above.');
@@ -746,7 +823,8 @@ window.addEventListener('storage', event => {
     else if (relaySession && state.tab === 'settings' && ['account', 'devices'].includes(state.setting)) renderDetail(false);
   }
   if (relaySession && event.key === relayStorage.key('data-' + relaySession.accountId)) {
-    restoreDemo(relayStorage.data(relaySession.accountId), false);
+    if (workspace.hidden) return;
+    relayRestoreAccountData(relaySession, false);
     render({scrollToEnd: false});
   }
 });
@@ -760,10 +838,8 @@ async function relayOpenLocalDemo() {
   try {
     const session = await relayStorage.update(directory => {
       if (relayCurrentAccount(directory, relaySession)) return relaySession;
-      const accounts = Object.values(directory.accounts);
       const account = directory.accounts[directory.previewAccountId] ||
-        relayAccountForNumber(directory, demoPhoneNumber) ||
-        (accounts.length === 1 ? accounts[0] : relayCreateAccount(directory, demoPhoneNumber, true));
+        relayAccountForNumber(directory, demoPhoneNumber) || relayCreateAccount(directory, demoPhoneNumber, true);
       directory.previewAccountId = account.id;
       return relayAddDevice(account, relayStorage.client, relayAndroidApp ? 'वार्तालाप for Android' : 'Local demo browser');
     });
@@ -788,7 +864,7 @@ async function relayRestoreConnectedSession() {
     const user = await relaySupabaseAuth('user', {token: session.accessToken});
     if (generation !== verificationGeneration) return;
     if (relaySupabaseAccountId(user) !== session.accountId) return relayLeaveSession('Sign in again to continue.');
-    relayShowWorkspace(session);
+    await relayContinueConnectedSession(session, relayVerifiedPhone(user), generation);
   } catch (error) {
     if (generation !== verificationGeneration) return;
     if (error.status === 401 || error.status === 403) relayLeaveSession('Sign in again to continue.');

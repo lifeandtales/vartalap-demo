@@ -7,23 +7,14 @@ const relayQuery = new URLSearchParams(location.search);
 const relayAndroidPreview = relayIsLocalPreview(location) && relayQuery.get('preview') === 'android';
 const relayAndroidLayout = relayAndroidApp || relayAndroidPreview;
 const relayFirstLaunch = relayQuery.get('first-launch') === '1';
-const relayNativeModeKey = 'relay-native-start-mode';
-const relayMode = relayQuery.get('mode') || (relayAndroidApp ? relayStoredNativeMode() : null);
-const relayPhoneDemo = (relayAndroidApp || relayIsLocalPreview(location)) && relayMode === 'phone-demo';
-const relayConnectedAuth = false;
+const relayOfficialAuth = relayAndroidApp || document.documentElement.dataset.vartalapMode === 'official';
+const relayPhoneDemo = !relayOfficialAuth && relayIsLocalPreview(location) && relayQuery.get('mode') === 'phone-demo';
+const relayConnectedAuth = relayOfficialAuth || (!relayPhoneDemo && relayIsLocalPreview(location) &&
+  location.protocol !== 'file:' && relayQuery.get('auth') === 'supabase-test');
 
-function relayStoredNativeMode() {
-  try { return localStorage.getItem(relayNativeModeKey); }
-  catch { return null; }
-}
-
-function relayOpenNativeMode(mode) {
-  if (!relayAndroidApp) return;
-  try {
-    if (mode) localStorage.setItem(relayNativeModeKey, mode);
-    else localStorage.removeItem(relayNativeModeKey);
-  } catch { /* The URL still selects the requested mode for this launch. */ }
-  location.href = mode ? '?mode=' + encodeURIComponent(mode) : location.pathname;
+function relayNormalizeUsername(value) {
+  const username = value.trim().toLowerCase();
+  return /^[a-z][a-z0-9_]{2,23}$/.test(username) ? username : null;
 }
 
 function relayIsLocalPreview({protocol, hostname}) {

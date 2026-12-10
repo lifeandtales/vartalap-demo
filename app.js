@@ -467,9 +467,13 @@ function settingDetail() {
     : emptyPanel('settings', 'Make वार्तालाप yours', 'Choose a setting to view its options.');
   let body = '';
   if (state.setting === 'profile') {
+    const username = relayActiveAccount()?.username;
     body = `<div class="info-inner profile-form">${avatar('you')}<form id="profile-form">
-      <label>Name<input class="text-field" name="name" value="${escapeHtml(state.profile.name)}" maxlength="40" required></label>
+      ${username ? `<label>Username<input class="text-field" name="username" value="${escapeHtml(username)}"
+        maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>` :
+        `<label>Name<input class="text-field" name="name" value="${escapeHtml(state.profile.name)}" maxlength="40" required></label>`}
       <label>About<input class="text-field" name="about" value="${escapeHtml(state.profile.about)}" maxlength="80"></label>
+      ${username ? '<p class="auth-feedback" role="alert"></p>' : ''}
       <button class="primary-button" type="submit">Save profile</button>
     </form></div>`;
   } else if (state.setting === 'language') {
@@ -1009,6 +1013,7 @@ document.addEventListener('focusin', event => {
 const formActions = {
   'message-form': form => sendMessage(form.querySelector('textarea')),
   'profile-form': dataForm => {
+    if (dataForm.elements.username) return relayUpdatePhoneUsername(dataForm, true);
     const data = new FormData(dataForm);
     const name = data.get('name').trim();
     if (!name) return;

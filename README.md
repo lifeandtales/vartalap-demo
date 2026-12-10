@@ -1,5 +1,5 @@
-# वार्तालाप Desktop Demo
+# वार्तालाप for Desktop
 
-A browser preview with sample chats. Demo activity is stored locally in each visitor's browser.
+[Open वार्तालाप](https://lifeandtales.github.io/vartalap-demo/)
 
-[Open the desktop demo](https://lifeandtales.github.io/vartalap-demo/)
+The web client for verified वार्तालाप accounts. New accounts use phone verification and a unique username. Chat history stays in the browser.
