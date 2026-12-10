@@ -88,7 +88,7 @@ function relayShowContactProfile(id, back = false) {
     <div class="contact-hero">
       ${avatar(id)}
       <h3>${escapeHtml(person.name)}</h3>
-      <p class="contact-number">${person.phone} <span class="contact-demo-label">Demo number</span></p>
+      <p class="contact-number">${escapeHtml(person.phone)}${person.phoneContact ? '' : ' <span class="contact-demo-label">Demo number</span>'}</p>
       ${person.bio?.trim() ? `<p class="contact-bio">${escapeHtml(person.bio.trim())}</p>` : ''}
       <div class="contact-call-actions">
         <button type="button" data-action="start-call" data-value="${id}">${icon('calls')}Voice call</button>
@@ -255,7 +255,7 @@ function relayContactDetails(id) {
   const person = people[id];
   relayProfileView(id, 'Contact details', `<dl class="contact-details-list">
     <div><dt>Name</dt><dd>${escapeHtml(person.name)}</dd></div>
-    <div><dt>Fictional demo phone number</dt><dd>${person.phone}</dd></div>
+    <div><dt>${person.phoneContact ? 'Phone number' : 'Fictional demo phone number'}</dt><dd>${escapeHtml(person.phone)}</dd></div>
   </dl>`);
 }
 

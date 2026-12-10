@@ -126,13 +126,17 @@ const relayRegions = [
   ['AE', 'United Arab Emirates', '971', true], ['VN', 'Vietnam', '84', true]
 ];
 
-function relayNormalizeNumber(value, region) {
-  const text = value.trim()
+function relayCompactNumber(value) {
+  return value.trim()
     .replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xff10))
     .replace(/[०-९]/g, digit => String(digit.charCodeAt(0) - 0x966))
     .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 0x660))
     .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 0x6f0))
     .replace(/[\s().\u2010-\u2015-]/g, '');
+}
+
+function relayNormalizeNumber(value, region) {
+  const text = relayCompactNumber(value);
   if (!/^\+?\d+$/.test(text)) return null;
   const country = relayRegions.find(([id]) => id === region);
   let number = text;
