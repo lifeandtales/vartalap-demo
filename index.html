@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" data-vartalap-preview="desktop">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7fb">
+  <meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob:; object-src 'none'; base-uri 'none'">
+  <title>वार्तालाप · Messages</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="account-store.js" defer></script>
+  <script src="pairing-qr.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="contact-profile.js" defer></script>
+  <script src="conversation-menu.js" defer></script>
+  <script src="composer-media.js" defer></script>
+  <script src="live-chat.js" defer></script>
+  <script src="account-ui.js" defer></script>
+</head>
+<body>
+  <div class="frame">
+    <header class="masthead">
+      <div class="wordmark"><span class="logo" id="logo"></span><span lang="hi">वार्तालाप</span><span class="period">.</span></div>
+      <details class="android-sections" hidden>
+        <summary class="android-menu-trigger">Sections</summary>
+        <div class="android-chat-actions android-sections-panel" id="android-sections-panel">
+          <div class="android-section-tools"></div>
+        </div>
+      </details>
+      <button class="profile-shortcut" type="button" data-tab="settings" aria-label="Open your settings" hidden><span class="avatar" data-person="you">AR</span></button>
+    </header>
+    <main id="onboarding" class="onboarding" hidden></main>
+    <main class="workspace" id="workspace" hidden>
+      <section class="sidebar" aria-label="Messaging navigation">
+        <div id="sidebar-content" class="sidebar-content"></div>
+        <nav id="navigation" class="navigation" aria-label="Main navigation"></nav>
+      </section>
+      <section id="detail" class="detail" aria-label="Selected item"></section>
+    </main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" class="toast" role="status"></div>
+</body>
+</html>
