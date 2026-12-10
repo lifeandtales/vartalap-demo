@@ -2,4 +2,4 @@
 
 [Open वार्तालाप](https://lifeandtales.github.io/vartalap-demo/)
 
-The web client for verified वार्तालाप accounts. New accounts use phone verification and a unique username. Chat history stays in the browser.
+Temporary account setup asks for a phone number and username. Profiles and chat activity are stored in each browser. Live messaging and phone verification are paused on this preview.

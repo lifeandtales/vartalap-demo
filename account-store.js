@@ -7,10 +7,10 @@ const relayQuery = new URLSearchParams(location.search);
 const relayAndroidPreview = relayIsLocalPreview(location) && relayQuery.get('preview') === 'android';
 const relayAndroidLayout = relayAndroidApp || relayAndroidPreview;
 const relayFirstLaunch = relayQuery.get('first-launch') === '1';
-const relayOfficialAuth = relayAndroidApp || document.documentElement.dataset.vartalapMode === 'official';
-const relayPhoneDemo = !relayOfficialAuth && relayIsLocalPreview(location) && relayQuery.get('mode') === 'phone-demo';
-const relayConnectedAuth = relayOfficialAuth || (!relayPhoneDemo && relayIsLocalPreview(location) &&
-  location.protocol !== 'file:' && relayQuery.get('auth') === 'supabase-test');
+const relayQuickSetup = relayAndroidApp || document.documentElement.dataset.vartalapMode === 'official';
+const relayPhoneDemo = !relayQuickSetup && relayIsLocalPreview(location) && relayQuery.get('mode') === 'phone-demo';
+const relayConnectedAuth = !relayQuickSetup && !relayPhoneDemo && relayIsLocalPreview(location) &&
+  location.protocol !== 'file:' && relayQuery.get('auth') === 'supabase-test';
 
 function relayNormalizeUsername(value) {
   const username = value.trim().toLowerCase();
@@ -24,7 +24,7 @@ function relayIsLocalPreview({protocol, hostname}) {
   );
 }
 const relayStorage = (() => {
-  const prefix = relayPhoneDemo ? 'relay-phone-demo-' :
+  const prefix = relayQuickSetup ? 'relay-quick-setup-' : relayPhoneDemo ? 'relay-phone-demo-' :
     relayConnectedAuth ? 'relay-connected-' : relayFirstLaunch ? 'relay-first-launch-' : 'relay-';
   const memory = new Map();
   let persistent = true;
@@ -80,7 +80,7 @@ const relayStorage = (() => {
     }
   }
 
-  const sessionStore = relayPhoneDemo || (relayAndroidApp && relayConnectedAuth) ? 'local' : 'tab';
+  const sessionStore = relayAndroidApp || relayPhoneDemo ? 'local' : 'tab';
   function saveData(id, value, durable = false) {
     const key = 'data-' + id;
     if (!durable) {
@@ -148,7 +148,7 @@ function relayNormalizeNumber(value, region) {
 
 function relayCreateAccount(directory, number, previewOnly = false) {
   const account = {id: relayId(), number, previewOnly, newDeviceCheck: false, knownClients: [], devices: {}};
-  if (!Object.keys(directory.accounts).length && !relayFirstLaunch) {
+  if (!Object.keys(directory.accounts).length && !relayFirstLaunch && !relayQuickSetup) {
     const legacy = relayStorage.data(null);
     if (Object.keys(legacy).length) relayStorage.saveData(account.id, legacy);
   }

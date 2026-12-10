@@ -9,7 +9,7 @@ const codeLifetime = 5 * 60_000;
 const pairLifetime = 10 * 60_000;
 const computerPreview = location.hash === '#link';
 const firstLaunchEntry = relayFirstLaunch && !new URLSearchParams(location.search).has('session') && !computerPreview;
-const localDemoEntry = (relayAndroidApp || relayIsLocalPreview(location)) && !relayFirstLaunch && !computerPreview && !relayConnectedAuth && !relayPhoneDemo;
+const localDemoEntry = relayIsLocalPreview(location) && !relayQuickSetup && !relayFirstLaunch && !computerPreview && !relayConnectedAuth && !relayPhoneDemo;
 let relaySession = firstLaunchEntry ? null : relayStorage.session();
 let relayFlow;
 let pendingPair = null;
@@ -84,12 +84,13 @@ function relayWelcome(message = '') {
   verificationGeneration++;
   relayFlow = null;
   relayShowOnboarding({
-    eyebrow: relayConnectedAuth ? 'LIVE MESSAGING' : relayPhoneDemo ? 'LOCAL PHONE LOGIN DEMO' : 'MESSAGES, CALLS & STORIES',
+    eyebrow: relayQuickSetup ? 'ACCOUNT SETUP' : relayConnectedAuth ? 'LIVE MESSAGING' : relayPhoneDemo ? 'LOCAL PHONE LOGIN DEMO' : 'MESSAGES, CALLS & STORIES',
     title: 'Welcome to वार्तालाप',
     description: 'Enter your phone number to create an account or pick up where you left off.',
     content: relayForm('relay-phone-form', relayPhoneFields(relayPhoneDraft.region, relayPhoneDraft.number),
       relayConnectedAuth ? 'Send verification code' : 'Continue') +
-      (relayPhoneDemo ? `<p class="auth-demo-note">${icon('lock')}<span>Demo sign-in accepts any six digits. The account stays on this device.</span></p>` :
+      (relayQuickSetup ? `<p class="auth-demo-note">${icon('lock')}<span>Your account and chats stay ${relayAndroidApp ? 'on this device' : 'in this browser'} for now.</span></p>` :
+      relayPhoneDemo ? `<p class="auth-demo-note">${icon('lock')}<span>Demo sign-in accepts any six digits. The account stays on this device.</span></p>` :
       relayConnectedAuth ? `<div class="onboarding-options">${relayAction('Sign in to an existing email account', 'relay-live-email')}</div>
         <p class="auth-demo-note">${icon('lock')}<span>Your phone number is private. New accounts choose a username after verification.</span></p>` :
       `<div class="onboarding-options">${relayAction('Use a demo number', 'relay-sample')}
@@ -106,7 +107,7 @@ function relayShowConnectedEmail(create = false, email = '', message = '') {
   const description = create ? 'Use an email address you can access to confirm your account.' :
     'Sign in to send live messages to other वार्तालाप users.';
   const switchMode = create ? relayAction('Sign in instead', 'relay-live-email') :
-    relayOfficialAuth ? '' : relayAction('Create an account', 'relay-live-signup');
+    relayAction('Create an account', 'relay-live-signup');
   const back = relayAction('Use phone number', 'relay-welcome');
   relayShowOnboarding({
     eyebrow: 'LIVE MESSAGING',
@@ -124,7 +125,7 @@ function relayShowConnectedEmail(create = false, email = '', message = '') {
 }
 
 async function relaySubmitConnectedEmail(form, create = false) {
-  if (!relayConnectedAuth || (create && relayOfficialAuth)) return;
+  if (!relayConnectedAuth) return;
   const data = new FormData(form);
   const email = data.get('email').trim();
   const password = data.get('password');
@@ -200,6 +201,7 @@ async function relaySubmitPhone(form) {
   }
   if (form.id === 'relay-phone-form') {
     relayPhoneDraft = {number: data.get('phone'), region: data.get('region')};
+    if (relayQuickSetup) return relayBeginQuickSetup(number);
     if (relayConnectedAuth) return relayStartConnectedOtp(number);
     relayOtp(number, 'sign-in');
     return;
@@ -401,17 +403,32 @@ async function relayContinueConnectedSession(session, number, generation) {
   if (generation === verificationGeneration) relayStartSession(session);
 }
 
+function relayBeginQuickSetup(number) {
+  const generation = ++verificationGeneration;
+  return relayRun(async () => {
+    const session = await relayStorage.update(directory => {
+      if (generation !== verificationGeneration) return null;
+      const account = relayAccountForNumber(directory, number);
+      return account?.username ? relayAddDevice(account, relayStorage.client, relayLinkedLabel()) : null;
+    });
+    if (generation !== verificationGeneration) return;
+    if (session) return relayStartSession(session, 'Welcome back');
+    relayFlow = {kind: 'quick-username', number};
+    relayShowUsername(number);
+  });
+}
+
 function relayShowUsername(number) {
   relayShowOnboarding({
     eyebrow: 'ACCOUNT SETUP',
     title: 'Choose a username',
-    description: `Your username will be linked to <strong class="account-number">${escapeHtml(number)}</strong>. You can change it in Settings.`,
+    description: `Your username will be linked to <strong class="account-number">${escapeHtml(number)}</strong>${relayQuickSetup ? ' here' : ''}. You can change it in Settings.`,
     content: relayForm('relay-username-form', `
       <label class="field-label" for="relay-username">Username</label>
       <input class="text-field auth-input" id="relay-username" name="username"
         autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="24" aria-describedby="relay-username-hint" required>
       <p id="relay-username-hint" class="auth-hint">Start with a letter. Use 3–24 letters, numbers or underscores.</p>`, 'Create account') +
-      `<div class="onboarding-options">${relayAction('Use another number', 'relay-cancel-profile')}</div>`
+      `<div class="onboarding-options">${relayAction('Use another number', relayQuickSetup ? 'relay-welcome' : 'relay-cancel-profile')}</div>`
   });
   onboarding.querySelector('h1').focus();
 }
@@ -425,8 +442,9 @@ async function relayCacheUsername(session, username) {
 
 async function relayUpdatePhoneUsername(form, rename) {
   const session = relaySession;
-  if (!relayConnectedAuth || !session?.accessToken || !relayActiveAccount()?.number) return;
-  const requested = relayNormalizeUsername(new FormData(form).get('username'));
+  if (!relayQuickSetup && (!relayConnectedAuth || !session?.accessToken || !relayActiveAccount()?.number)) return;
+  const values = new FormData(form);
+  const requested = relayNormalizeUsername(values.get('username'));
   const feedback = form.querySelector('.auth-feedback');
   feedback.textContent = '';
   if (!requested) {
@@ -436,13 +454,20 @@ async function relayUpdatePhoneUsername(form, rename) {
   const submit = form.querySelector('[type="submit"]');
   submit.disabled = true;
   try {
-    const username = await relaySavePhoneUsername(session.accessToken, requested, rename);
+    if (relayQuickSetup && !rename) {
+      const signup = await relaySaveQuickUsername(requested, false, session);
+      if (signup && form.isConnected && relaySession === session) relayStartSession(signup, 'Your local account is ready');
+      return;
+    }
+    const username = relayQuickSetup
+      ? await relaySaveQuickUsername(requested, true, session)
+      : await relaySavePhoneUsername(session.accessToken, requested, rename);
     if (relaySession !== session) return;
     if (typeof username !== 'string' || relayNormalizeUsername(username) !== username) throw new Error('Invalid username response.');
-    await relayCacheUsername(session, username);
+    if (!relayQuickSetup) await relayCacheUsername(session, username);
     if (relaySession !== session) return;
     if (!rename) return relayStartSession(session, 'Your account is ready');
-    state.profile = {name: username, about: new FormData(form).get('about').trim()};
+    state.profile = {name: username, about: values.get('about').trim()};
     saveDemo();
     render();
     announce('Profile saved');
@@ -452,6 +477,28 @@ async function relayUpdatePhoneUsername(form, rename) {
   } finally {
     if (submit.isConnected) submit.disabled = false;
   }
+}
+
+function relaySaveQuickUsername(username, rename, session) {
+  const flow = relayFlow;
+  return relayStorage.update(directory => {
+    if (relaySession !== session) return null;
+    if (!rename && (flow?.kind !== 'quick-username' || relayFlow !== flow)) return null;
+    let account = rename ? relayCurrentAccount(directory, session) : relayAccountForNumber(directory, flow.number);
+    if (rename && !account?.username) return null;
+    if (!rename && account?.username) return relayAddDevice(account, relayStorage.client, relayLinkedLabel());
+    if (Object.values(directory.accounts).some(other => other.id !== account?.id && other.username === username)) {
+      const error = new Error('Username is already taken locally.');
+      error.code = '23505';
+      throw error;
+    }
+    if (!account) {
+      account = relayCreateAccount(directory, flow.number);
+      relayStorage.saveData(account.id, {chats: {}, stories: [], calls: []});
+    }
+    account.username = username;
+    return rename ? username : relayAddDevice(account, relayStorage.client, relayLinkedLabel());
+  });
 }
 
 function relaySubmitCode(form) {
@@ -516,6 +563,11 @@ function relayCommitNumberChange(flow) {
 function relayAccountSettings() {
   const account = relayActiveAccount();
   if (!account) return '';
+  if (relayQuickSetup) return `
+    <div class="setting-option"><span><strong>Username</strong><small>@${escapeHtml(account.username)}</small></span></div>
+    <div class="setting-option"><span><strong>Phone number</strong><small class="account-number">${escapeHtml(account.number)}</small></span></div>
+    <div class="setting-option"><span><strong>Sign out</strong><small>Return to account setup.</small></span>${relayAction('Sign out', 'relay-sign-out-prompt')}</div>
+    <p class="setting-description">Account and chat data stay ${relayAndroidApp ? 'on this device' : 'in this browser'}.</p>`;
   if (relayPhoneDemo) return `
     <div class="setting-option"><span><strong>Demo phone number</strong><small class="account-number">${escapeHtml(account.number)}</small></span></div>
     <div class="setting-option"><span><strong>Sign out</strong><small>Return to phone demo sign-in.</small></span>${relayAction('Sign out', 'relay-sign-out-prompt')}</div>
@@ -734,7 +786,7 @@ Object.assign(actions, {
     if (relayConnectedAuth) relayShowConnectedEmail();
   },
   'relay-live-signup': () => {
-    if (relayConnectedAuth && !relayOfficialAuth) relayShowConnectedEmail(true);
+    if (relayConnectedAuth) relayShowConnectedEmail(true);
   },
   'relay-cancel-profile': () => relaySignOut(relaySession?.deviceId),
   'relay-retry-profile': relayRestoreConnectedSession,
@@ -772,7 +824,7 @@ Object.assign(actions, {
     const account = relayActiveAccount();
     if (account) relayOtp(account.number, 'current', {accountId: account.id, original: account.number, deviceId: relaySession.deviceId});
   },
-  'relay-sign-out-prompt': () => confirmAction('Sign out', 'Sign out of this वार्तालाप preview session?', 'relay-sign-out', relaySession.deviceId),
+  'relay-sign-out-prompt': () => confirmAction('Sign out', 'Sign out on this device?', 'relay-sign-out', relaySession.deviceId),
   'relay-remote-prompt': id => confirmAction('Sign out device', 'End this linked वार्तालाप session? The device will return to the welcome screen.', 'relay-sign-out', id),
   'relay-sign-out': relaySignOut,
   'relay-show-pair': relayStartPair,
@@ -876,7 +928,7 @@ restoreDemo();
 if (relayConnectedAuth) {
   relayRestoreConnectedSession();
 } else if (relayActiveAccount()) relayShowWorkspace(relaySession);
-else if (computerPreview) {
+else if (computerPreview && !relayQuickSetup) {
   relayWelcome();
   relayStartPair();
 } else if (localDemoEntry) relayOpenLocalDemo();
