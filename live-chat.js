@@ -21,7 +21,7 @@ function relayLoadSupabaseClient() {
 
 function relayIsLiveConnection(connection) {
   return !!connection && relayLiveConnection === connection && relaySession === connection.session &&
-    connection.session.expiresAt > Date.now();
+    (relayPhoneRegistration || connection.session.expiresAt > Date.now());
 }
 
 function relayStopLiveChats() {
@@ -39,11 +39,13 @@ async function relayStartLiveChats(session) {
   try {
     const library = await relayLoadSupabaseClient();
     if (!relayIsLiveConnection(connection)) return;
-    const client = library.createClient(relaySupabaseOrigin, relaySupabasePublishableKey, {
+    const client = library.createClient(relaySupabaseOrigin, relaySupabasePublishableKey, relayPhoneRegistration ? {
+      auth: {persistSession: false, autoRefreshToken: false, detectSessionInUrl: false}
+    } : {
       accessToken: async () => session.accessToken
     });
     connection.client = client;
-    await client.realtime.setAuth(session.accessToken);
+    if (!relayPhoneRegistration) await client.realtime.setAuth(session.accessToken);
     if (!relayIsLiveConnection(connection)) return;
     await relaySyncLiveChats(connection, true);
     if (!relayIsLiveConnection(connection)) return;
@@ -124,7 +126,13 @@ function relayAcceptLiveEvent(connection, key, peer, event, payload) {
 function relayTransmitLive(connection, key, peer, event, payload) {
   const route = connection.channels.get(key)?.get(peer)?.outbound;
   if (!relayIsLiveConnection(connection) || route?.status !== 'SUBSCRIBED') return false;
-  route.channel.send({type: 'broadcast', event, payload}).catch(() => {});
+  if (relayPhoneRegistration) {
+    relaySendPhonePacket(connection, route, peer, event, payload).catch(() => {
+      if (relayIsLiveConnection(connection)) announce('Message could not be sent. Retrying…');
+    });
+  } else {
+    route.channel.send({type: 'broadcast', event, payload}).catch(() => {});
+  }
   return true;
 }
 
@@ -191,6 +199,7 @@ async function relaySyncLiveChats(connection = relayLiveConnection, reportError 
   if (!relayIsLiveConnection(connection) || !connection.client || connection.syncing) return;
   connection.syncing = true;
   try {
+    if (relayPhoneRegistration) return await relaySyncPhoneRooms(connection);
     const client = connection.client;
     const [direct, groups, roster] = await Promise.all([
       client.from('direct_conversations').select('id,topic,created_at,participant_a,participant_b'),
@@ -241,7 +250,9 @@ function relayLiveStatus(id) {
   const peers = state.chats[id]?.liveMembers;
   if (connection?.ready && !peers?.length) return 'Private chat unavailable';
   const pairs = [...(connection?.channels.get(id)?.values() || [])];
-  if (pairs.some(pair => pair.outbound.status === 'SUBSCRIBED')) return 'Private chat · Messages retry from this device';
+  if (pairs.some(pair => pair.outbound.status === 'SUBSCRIBED')) return relayPhoneRegistration
+    ? 'Unverified number · Both users must be online' : 'Private chat · Messages retry from this device';
+  if (pairs.some(pair => ['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(pair.outbound.status))) return 'Reconnecting · Messages queued';
   return 'Connecting to private chat…';
 }
 

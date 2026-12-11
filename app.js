@@ -52,7 +52,7 @@ const demoPeople = {
   studio: {name: 'Studio Notes', group: true, members: ['dev', 'elena'], color: '#e0efe9'}
 };
 
-const people = {...demoPeople};
+const people = relayPhoneRegistration ? {} : {...demoPeople};
 
 const initialChats = {
   maya: {pinned: true, time: '10:42 AM', messages: [
@@ -167,7 +167,7 @@ function restoreDemo(saved = {}, resetNavigation = true) {
     shortcuts: saved.shortcuts || [], blocked: saved.blocked || [], chatLists: saved.chatLists || [],
     language: saved.language || 'English'
   });
-  Object.assign(people, demoPeople, state.groups, state.connectedPeople);
+  Object.assign(people, relayPhoneRegistration ? {} : demoPeople, state.groups, state.connectedPeople);
   if (resetNavigation) Object.assign(state, {
     tab: 'chats', chat: 'maya', story: null, call: null, setting: null, mobileDetail: false,
     filter: 'all', search: '', selected: new Set(), selecting: false
@@ -227,18 +227,15 @@ function heading(title, actions = '', extra = '') {
 }
 
 function relaySearchPhoneNumber(query) {
-  if (!relayQuickSetup) return null;
-  const international = relayNormalizeNumber(query);
-  if (international) return international;
+  if (!relayPhoneRegistration) return null;
   const digits = relayCompactNumber(query);
-  if (!/^\d{7,15}$/.test(digits) || digits.startsWith('00')) return null;
-  const own = relayActiveAccount()?.number || '';
-  const region = relayRegions.find(([, , prefix]) => own.startsWith('+' + prefix));
-  if (!region) return null;
-  const [id, , prefix] = region;
-  if (digits.startsWith(prefix) && digits.length === own.length - 1) return relayNormalizeNumber('+' + digits);
-  const normalized = relayNormalizeNumber(digits, id);
-  return normalized?.length === own.length ? normalized : null;
+  if (/^\d{10}$/.test(digits)) {
+    const own = relayActiveAccount()?.number;
+    return own ? own.slice(0, -10) + digits : null;
+  }
+  const full = digits.startsWith('+') ? digits : '+' + digits;
+  return /^\+[1-9]\d{10,12}$/.test(full) && relayRegions.some(region => region[2] === full.slice(1, -10))
+    ? full : null;
 }
 
 function relayPhonePerson(number, ids = Object.keys(state.connectedPeople)) {
@@ -282,7 +279,7 @@ function chatRows() {
     rows.unshift(row({
       visual: contact ? avatar(contact) : `<span class="avatar" aria-hidden="true">${icon('person')}</span>`,
       title: contact ? people[contact].name : number,
-      subtitle: contact ? escapeHtml(number) + ' · Start local chat' : 'Start local chat',
+      subtitle: contact ? escapeHtml(number) + ' · Find registered account' : 'Find registered account',
       action: 'chat-by-number',
       value: number
     }));
@@ -351,7 +348,7 @@ function storySequence(story) {
 function renderSidebar() {
   sidebar.dataset.tab = desktopSettingsOpen() ? 'chats' : state.tab;
   if (sidebar.dataset.tab === 'chats') {
-    const searchLabel = relayQuickSetup ? 'Search chats or phone number' : 'Search chats';
+    const searchLabel = relayPhoneRegistration ? 'Search chats or phone number' : 'Search chats';
     const search = `<label class="search-box">${icon('search')}<input id="search" type="search" aria-label="${searchLabel}" placeholder="${searchLabel}" value="${escapeHtml(state.search)}"></label>`;
     const filters = [['all', 'All'], ['unread', 'Unread'], ['favorites', 'Favorites'], ['archived', 'Archived']];
     const filterButton = ([id, label]) => `<button type="button" class="filter" data-action="filter" data-value="${id}" aria-pressed="${state.filter === id}">${escapeHtml(label)}</button>`;
@@ -401,9 +398,11 @@ function renderSidebar() {
 }
 
 function settingsRows() {
-  return `${row({visual: avatar('you'), title: state.profile.name, subtitle: `<span>${escapeHtml(state.profile.about)}</span>`, end: icon('next'), action: 'setting', value: 'profile', selected: state.setting === 'profile'})}
+  const username = relayActiveAccount()?.username;
+  const subtitle = relayPhoneRegistration ? (username ? '@' + username : '') : state.profile.about;
+  return `${row({visual: avatar('you'), title: state.profile.name, subtitle: `<span>${escapeHtml(subtitle)}</span>`, end: icon('next'), action: 'setting', value: 'profile', selected: state.setting === 'profile'})}
     <h2 class="list-label">Preferences</h2>
-    ${Object.entries(settings).filter(([id]) => id !== 'profile').map(([id, item]) => row({
+    ${Object.entries(settings).filter(([id]) => id !== 'profile' && !(relayPhoneRegistration && id === 'devices')).map(([id, item]) => row({
       visual: `<span class="setting-icon">${icon(item.icon)}</span>`, title: item.title, subtitle: `<span>${item.summary}</span>`,
       end: `<span class="chevron">${icon('next')}</span>`, action: 'setting', value: id, selected: state.setting === id
     })).join('')}`;
@@ -507,11 +506,12 @@ function settingDetail() {
   if (state.setting === 'profile') {
     const username = relayActiveAccount()?.username;
     body = `<div class="info-inner profile-form">${avatar('you')}<form id="profile-form">
-      ${username ? `<label>Username<input class="text-field" name="username" value="${escapeHtml(username)}"
-        maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>` :
+      ${relayPhoneRegistration ? `<p class="account-number">${escapeHtml(state.profile.name)}</p>` : ''}
+      ${relayPhoneRegistration || username ? `<label>Username${relayPhoneRegistration ? ' (optional)' : ''}<input class="text-field" name="username" value="${escapeHtml(username || '')}"
+        maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" ${relayPhoneRegistration ? '' : 'required'}></label>` :
         `<label>Name<input class="text-field" name="name" value="${escapeHtml(state.profile.name)}" maxlength="40" required></label>`}
       <label>About<input class="text-field" name="about" value="${escapeHtml(state.profile.about)}" maxlength="80"></label>
-      ${username ? '<p class="auth-feedback" role="alert"></p>' : ''}
+      ${relayPhoneRegistration || username ? '<p class="auth-feedback" role="alert"></p>' : ''}
       <button class="primary-button" type="submit">Save profile</button>
     </form></div>`;
   } else if (state.setting === 'language') {
@@ -523,7 +523,7 @@ function settingDetail() {
     body = relayDeviceSettings();
   } else if (state.setting === 'help') {
     body = `<details class="help-item"><summary>How do I select a chat?</summary><p>Press and hold a chat, right-click it, or choose its selection button.</p></details>
-      <details class="help-item"><summary>About वार्तालाप</summary><p>वार्तालाप is a messaging UI preview. Demo activity stays ${relayAndroidLayout ? 'on this device' : 'in this browser'}.</p></details>`;
+      <details class="help-item"><summary>About वार्तालाप</summary><p>${relayPhoneRegistration ? 'Messages are stored on this device. Keep both apps open for delivery.' : 'वार्तालाप is a messaging UI preview.'}</p></details>`;
   } else {
     body = item.fields.map(([label, description]) => `<label class="setting-option"><span><strong>${label}</strong><small>${description}</small></span><input class="switch" type="checkbox" role="switch" data-preference="${label}" ${state.preferences[label] ? 'checked' : ''}></label>`).join('');
     if (state.setting === 'privacy') {
@@ -603,7 +603,7 @@ function mainMenuItems() {
   return [
     menuItem('New group', 'new-group', '', 'group'),
     menuItem('Starred messages', 'starred', '', 'star'),
-    menuItem('Linked devices', 'menu-setting', 'devices', 'devices'),
+    relayPhoneRegistration ? '' : menuItem('Linked devices', 'menu-setting', 'devices', 'devices'),
     menuItem('Chat shortcuts', 'shortcuts', '', 'pin'),
     relayAndroidLayout ? '' : menuItem('Settings', 'menu-setting', '', 'settings')
   ].join('');
@@ -766,12 +766,13 @@ function closeAndroidSections(restoreFocus = false) {
 }
 
 function contactPicker(title, action) {
-  if (relayAndroidApp && relayQuickSetup && action === 'pick-chat') return relayShowPhoneContacts(title, action);
+  if (relayPhoneRegistration && action === 'pick-chat') return relayPhoneChatForm(false);
   const contacts = Object.keys(people).filter(id => action !== 'dial' || !people[id].group);
   showDialog(title, contacts.map(id => row({visual: avatar(id), title: people[id].name, subtitle: people[id].group ? 'Group chat' : 'Contact', action, value: id})).join(''));
 }
 
 function newGroup(withContact) {
+  if (relayPhoneRegistration) return relayPhoneChatForm(true);
   if (relayConnectedAuth) return relayShowLiveChatForm(true);
   const contacts = Object.keys(people).filter(id => !people[id].group);
   showDialog('New group', `<form id="group-form" class="dialog-body">
@@ -878,7 +879,7 @@ const actions = {
     if (relayAndroidLayout) {
       if (!closeAndroidChatActions(true)) openAndroidChatActions(detail.querySelector('#android-chat-actions'));
     }
-    else if (isPhoneLayout() || relayConnectedAuth) chatActionMenu([id]);
+    else if (isPhoneLayout() || relayConnectedAuth || relayPhoneRegistration) chatActionMenu([id]);
     else showDesktopConversationMenu(id);
   },
   filter: filter => {
@@ -895,12 +896,10 @@ const actions = {
   compose: () => relayConnectedAuth ? relayShowLiveChatForm(false) : contactPicker('New chat', 'pick-chat'),
   'chat-by-number': number => {
     const account = relayActiveAccount();
-    if (!relayQuickSetup || !account || number === account.number || relayNormalizeNumber(number) !== number) return;
+    if (!relayPhoneRegistration || !account || number === account.number || relayNormalizeNumber(number) !== number) return;
     const existing = relayPhonePerson(number, Object.keys(state.chats)) || relayPhonePerson(number);
     if (existing) return actions['pick-chat'](existing);
-    const id = 'phone-number-' + number.slice(1);
-    people[id] = state.connectedPeople[id] = {name: number, phone: number, phoneContact: true, color: '#e8eaff'};
-    actions['pick-chat'](id);
+    return relayOpenPhoneRoom([number]);
   },
   'pick-chat': id => {
     if (dialog.open) dialog.close();
