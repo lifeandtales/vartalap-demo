@@ -2,15 +2,16 @@
 
 const paths = {
   logo: '<path d="M4 7h11l-3-3m3 3-3 3M20 17H9l3 3m-3-3 3-3"/>',
+  newChat: '<path d="M4 4h16v15H8l-4 3z" fill="currentColor"/><path d="M9 12h6m-3-3v6" stroke="var(--accent)" stroke-width="2.4"/>',
   chats: '<path d="M20 16a3 3 0 0 1-3 3H9l-5 3V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/><path d="M8 9h8m-8 5h5"/>',
   stories: '<circle cx="12" cy="12" r="4"/><path d="M12 2a10 10 0 0 1 8.7 5m.9 5a10 10 0 0 1-5.4 8.9M11 22A10 10 0 0 1 2 12m1.8-5.7A10 10 0 0 1 7 3.3"/>',
-  storyCards: '<path d="M7 5V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-1"/><rect x="3" y="6" width="14" height="15" rx="2"/><circle cx="8" cy="11" r="1.25"/><path d="m4 18 4-3 2 2 3-4 3 4"/>',
+  overflow: '<g fill="currentColor" stroke="none"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></g>',
   calls: '<path d="M7.3 3H4.6A1.6 1.6 0 0 0 3 4.7c.6 9 7.3 15.7 16.3 16.3a1.6 1.6 0 0 0 1.7-1.6v-2.7a1.6 1.6 0 0 0-1.2-1.5l-3.2-.8a1.6 1.6 0 0 0-1.5.4l-1.4 1.4a13.5 13.5 0 0 1-5.9-5.9l1.4-1.4a1.6 1.6 0 0 0 .4-1.5l-.8-3.2A1.6 1.6 0 0 0 7.3 3z"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="m9 3-.6 2.5-1.5.9-2.5-.7-2 3.5 1.9 1.8v1.9l-1.9 1.8 2 3.5 2.5-.7 1.5.9.6 2.6h4l.7-2.6 1.5-.9 2.5.7 2-3.5-1.9-1.8v-1.9l1.9-1.8-2-3.5-2.5.7-1.5-.9L13 3z" transform="translate(1 0)"/>',
   edit: '<path d="m13 6 5 5M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11z"/>',
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
-  back: '<path d="m15 5-7 7 7 7"/>',
+  back: '<path d="M20 12H4m7-7-7 7 7 7"/>',
   next: '<path d="m9 5 7 7-7 7"/>',
   video: '<rect x="3" y="6" width="12" height="12" rx="3"/><path d="m15 10 6-3v10l-6-3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -120,10 +121,10 @@ const settings = {
   help: {title: 'Help', icon: 'help', summary: 'Using वार्तालाप and about this preview'}
 };
 
-const tabs = [['chats', 'Chats'], ['stories', 'Stories'], ['calls', 'Calls'], ['settings', 'Settings']];
+const tabs = [['chats', 'Chats'], ['stories', 'Updates'], ['calls', 'Calls']];
 const sidebar = document.querySelector('#sidebar-content');
 const navigation = document.querySelector('#navigation');
-const androidSections = document.querySelector('.android-sections');
+const mainMenu = document.querySelector('.main-menu');
 const detail = document.querySelector('#detail');
 const workspace = document.querySelector('#workspace');
 const dialog = document.querySelector('#dialog');
@@ -141,11 +142,8 @@ function syncLayout() {
 root.classList.toggle('desktop-preview', desktopPreview);
 root.classList.toggle('relay-android', relayAndroidLayout);
 root.classList.toggle('relay-android-preview', relayAndroidPreview);
-if (relayAndroidLayout) {
-  androidSections.hidden = false;
-  androidSections.querySelector('.android-sections-panel').prepend(navigation);
-  androidSections.querySelector('.android-section-tools').innerHTML = mainMenuItems();
-}
+mainMenu.querySelector('summary').innerHTML = icon('overflow');
+mainMenu.querySelector('.main-menu-items').innerHTML = mainMenuItems();
 syncLayout();
 let toastTimer;
 
@@ -170,6 +168,7 @@ function restoreDemo(saved = {}, resetNavigation = true) {
     language: saved.language || 'English'
   });
   Object.assign(people, relayPhoneRegistration ? {} : demoPeople, state.groups, state.connectedPeople);
+  if (resetNavigation) unlockedChat = null;
   if (resetNavigation) Object.assign(state, {
     tab: 'chats', chat: 'maya', story: null, call: null, setting: null, mobileDetail: false,
     filter: 'all', search: '', selected: new Set(), selecting: false
@@ -218,7 +217,7 @@ function button(name, label, action, classes = '', value = '') {
 }
 
 function row({visual, title, subtitle, end = '', action, value, selected = false, pressed}) {
-  const chatShortcuts = relayAndroidLayout && action === 'chat' ? ' aria-keyshortcuts="Shift+F10 ContextMenu"' : '';
+  const chatShortcuts = action === 'chat' ? ' aria-keyshortcuts="Shift+F10 ContextMenu"' : '';
   return `<button type="button" class="list-row${selected ? ' is-selected' : ''}" data-action="${action}" data-value="${value}"${chatShortcuts} ${selected ? 'aria-current="true"' : ''} ${pressed === undefined ? '' : 'aria-pressed="' + pressed + '"'}>
     ${visual}<span class="row-copy"><span class="row-title">${escapeHtml(title)}</span><span class="row-subtitle">${subtitle}</span></span>${end}
   </button>`;
@@ -252,12 +251,15 @@ function visibleChats(phone = relaySearchPhoneNumber(state.search)) {
   return Object.entries(state.chats)
     .filter(([id, chat]) => {
       if (id === phoneMatch) return true;
+      if (chat.hiddenLocally) return false;
       if (state.filter === 'archived' ? !chat.archived : chat.archived) return false;
       if (state.filter === 'unread' && !chat.unread) return false;
+      if (state.filter === 'groups' && !people[id].group) return false;
+      if (state.filter === 'businesses' && !people[id].business && !chat.business) return false;
       if (state.filter === 'favorites' && !chat.favorite) return false;
       if (list && !list.chats.includes(id)) return false;
       return !query || people[id].name.toLowerCase().includes(query) ||
-        chat.messages.some(message => message.text.toLowerCase().includes(query));
+        (!chat.lock && chat.messages.some(message => message.text.toLowerCase().includes(query)));
     })
     .sort(([left, a], [right, b]) => Number(right === phoneMatch) - Number(left === phoneMatch) ||
       Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updated || 0) - (a.updated || 0));
@@ -270,10 +272,12 @@ function chatRows() {
     const flags = [chat.pinned && 'pin', chat.muted && 'mute', chat.favorite && 'star'].filter(Boolean);
     const end = `<span class="row-end"><span class="${chat.unread ? 'unread-time' : ''}">${escapeHtml(chat.time || '')}</span><span class="row-flags">${flags.map(icon).join('')}${chat.unread ? `<span class="badge">${chat.unread}</span>` : ''}</span></span>`;
     const title = people[id].name;
-    const preview = chat.messages.at(-1)?.text || 'No messages yet';
+    const last = chat.messages.at(-1);
+    const preview = chat.lock ? icon('lock') + '<span>Locked chat</span>' :
+      (last ? relayLiveDeliveryLabel(last) : '') + '<span>' + escapeHtml(last?.text || 'No messages yet') + '</span>';
     const visual = `<span class="avatar-wrap">${avatar(id)}${chosen ? `<span class="selection-check">${icon('tick')}</span>` : ''}</span>`;
-    const selectButton = relayAndroidLayout || state.selecting ? '' : button('more', 'Select chat', 'select-chat', 'plain row-more', id);
-    return `<div class="chat-row${chosen ? ' chosen' : ''}">${row({visual, title, subtitle: `<span>${escapeHtml(preview)}</span>`, end, action: 'chat', value: id, selected: !state.selecting && state.chat === id, pressed: state.selecting ? chosen : undefined})}${selectButton}</div>`;
+    const selectButton = isPhoneLayout() || state.selecting ? '' : button('more', 'Select chat', 'select-chat', 'plain row-more', id);
+    return `<div class="chat-row${chosen ? ' chosen' : ''}">${row({visual, title, subtitle: preview, end, action: 'chat', value: id, selected: !state.selecting && state.chat === id, pressed: state.selecting ? chosen : undefined})}${selectButton}</div>`;
   });
   if (number && !state.selecting && relayActiveAccount()?.number !== number &&
       !relayPhonePerson(number, Object.keys(state.chats))) {
@@ -286,7 +290,15 @@ function chatRows() {
       value: number
     }));
   }
-  return rows.join('') || '<p class="empty-list">No chats to show.</p>';
+  const archived = Object.values(state.chats).filter(chat => chat.archived).length;
+  const archive = !state.selecting && !state.search && (state.filter === 'archived' || (archived && state.filter === 'all'))
+    ? `<button type="button" class="archive-row" data-action="filter" data-value="${state.filter === 'archived' ? 'all' : 'archived'}" aria-pressed="${state.filter === 'archived'}">
+        ${icon(state.filter === 'archived' ? 'back' : 'archive')}Archived<span>${archived}</span></button>` : '';
+  if (rows.length) return archive + rows.join('');
+  if (state.search || state.filter !== 'all') return archive + '<p class="empty-list">No matching chats.</p>';
+  return archive + `<div class="empty-chats">${icon('chats')}<strong>Start a conversation</strong>
+    <p>Search for a phone number or tap New chat.</p>
+    <button type="button" class="text-button" data-action="compose">New chat</button></div>`;
 }
 
 function selectionToolbar() {
@@ -298,16 +310,16 @@ function selectionToolbar() {
     ${button('mute', all('muted') ? 'Unmute' : 'Mute', 'mute', 'plain')}
     ${button('archive', all('archived') ? 'Unarchive' : 'Archive', 'archive', 'plain')}`;
   return `<div class="selection-toolbar" aria-label="Chat selection toolbar">
-    ${button('close', 'Exit selection', 'exit-selection', 'plain')}
-    <strong>${chats.length} selected</strong>
-    ${relayAndroidLayout ? `<div class="android-selection-quick">${quickActions}</div>` : quickActions}
-    ${relayAndroidLayout ? `<div class="android-chat-action-anchor">
-      <button class="android-menu-trigger" type="button" data-action="selection-menu"
-        aria-controls="android-selection-actions" aria-expanded="false">Actions</button>
+    ${button('back', 'Exit selection', 'exit-selection', 'plain')}
+    <strong aria-label="${chats.length} selected">${chats.length}</strong>
+    <div class="android-selection-quick">${quickActions}</div>
+    <div class="android-chat-action-anchor">
+      <button class="icon-button plain" type="button" data-action="selection-menu" aria-label="More chat actions"
+        aria-controls="android-selection-actions" aria-expanded="false">${icon('overflow')}</button>
       <div class="android-chat-actions android-selection-actions" id="android-selection-actions" role="group" aria-label="Chat actions" hidden>
         ${chatActionItems([...state.selected], true)}
       </div>
-    </div>` : button('more', 'More chat actions', 'selection-menu', 'plain')}
+    </div>
   </div>`;
 }
 
@@ -316,7 +328,7 @@ function desktopSettingsOpen() {
 }
 
 function storyPostingTime(story) {
-  if (!relayAndroidLayout || !Number.isFinite(story.postedAt)) return story.time;
+  if (!Number.isFinite(story.postedAt)) return story.time;
   const posted = new Date(story.postedAt);
   const today = posted.toDateString() === new Date().toDateString();
   return new Intl.DateTimeFormat(undefined, {
@@ -342,31 +354,55 @@ function groupStoryRows(stories) {
 }
 
 function storySequence(story) {
-  return relayAndroidLayout
-    ? state.stories.filter(item => item.person === story.person).reverse()
-    : state.stories;
+  const visible = state.stories.filter(item => item.person === 'you' ||
+    (!state.blocked.includes(item.person) && !chatIsLocked(item.person)));
+  return relayAndroidLayout ? visible.filter(item => item.person === story.person).reverse() : visible;
+}
+
+function updateUnreadBadge() {
+  const tab = navigation.querySelector('[data-tab="chats"] .nav-icon');
+  if (!tab) return;
+  const count = Object.values(state.chats).filter(chat => chat.unread && !chat.archived).length;
+  tab.querySelector('.badge')?.remove();
+  if (count) tab.insertAdjacentHTML('beforeend', `<span class="badge" aria-label="${count} unread chats">${count > 99 ? '99+' : count}</span>`);
 }
 
 function renderSidebar() {
+  const oldSearch = sidebar.querySelector('#search');
+  const focused = oldSearch && document.activeElement === oldSearch;
+  const filterOffset = sidebar.querySelector('.filters')?.scrollLeft || 0;
+  const listOffset = sidebar.querySelector('#chat-list')?.scrollTop || 0;
+  updateUnreadBadge();
   sidebar.dataset.tab = desktopSettingsOpen() ? 'chats' : state.tab;
   if (sidebar.dataset.tab === 'chats') {
     const searchLabel = relayPhoneRegistration ? 'Search chats or phone number' : 'Search chats';
     const search = `<label class="search-box">${icon('search')}<input id="search" type="search" aria-label="${searchLabel}" placeholder="${searchLabel}" value="${escapeHtml(state.search)}"></label>`;
-    const filters = [['all', 'All'], ['unread', 'Unread'], ['favorites', 'Favorites'], ['archived', 'Archived']];
+    const unread = Object.values(state.chats).filter(chat => chat.unread && !chat.archived).length;
+    const filters = [['all', 'All'], ['unread', unread ? 'Unread ' + unread : 'Unread'], ['businesses', 'Businesses'],
+      ['favorites', 'Favourites'], ['groups', 'Groups'], ...state.chatLists.map(list => [list.id, list.name])];
     const filterButton = ([id, label]) => `<button type="button" class="filter" data-action="filter" data-value="${id}" aria-pressed="${state.filter === id}">${escapeHtml(label)}</button>`;
-    const lists = !isPhoneLayout() && state.chatLists.length
-      ? `<div class="filters chat-list-filters" aria-label="Custom chat lists">${state.chatLists.map(list => filterButton([list.id, list.name])).join('')}</div>`
-      : '';
-    const mainMenu = relayAndroidLayout ? '' : button('more', 'Main menu', 'menu', 'plain');
-    const chatHeader = heading('Chats', button('edit', 'New chat', 'compose', 'primary') + mainMenu, search);
-    const androidSelection = relayAndroidLayout && state.selecting;
+    const compose = button(isPhoneLayout() ? 'newChat' : 'edit', 'New chat', 'compose', 'primary new-chat');
+    const chatHeader = isPhoneLayout()
+      ? `<div class="chat-search">${search}</div>`
+      : heading('Chats', compose, search);
+    const androidSelection = isPhoneLayout() && state.selecting;
     sidebar.innerHTML = `${state.selecting ? selectionToolbar() : chatHeader}
       ${androidSelection ? `<div class="android-selection-search">${search}</div>` :
-        `<div class="filters" aria-label="Chat filters">${filters.map(filterButton).join('')}</div>${lists}`}
-      <div class="list" id="chat-list">${chatRows()}</div>`;
+        `<div class="filters" aria-label="Chat filters">${filters.map(filterButton).join('')}</div>`}
+      <div class="list" id="chat-list">${chatRows()}</div>
+      ${isPhoneLayout() && !state.selecting ? compose : ''}`;
+    if (filterOffset && sidebar.querySelector('.filters')) sidebar.querySelector('.filters').scrollLeft = filterOffset;
+    sidebar.querySelector('#chat-list').scrollTop = listOffset;
+    const searchField = sidebar.querySelector('#search');
+    if (focused && searchField) {
+      searchField.focus({preventScroll:true});
+      searchField.setSelectionRange(oldSearch.selectionStart,oldSearch.selectionEnd);
+    }
   } else if (state.tab === 'stories') {
-    const stories = relayAndroidLayout ? groupStoryRows(state.stories) :
-      state.stories.map(story => ({story, latest: story, viewed: story.viewed, selected: state.story === story.id}));
+    const visible = state.stories.filter(item => item.person === 'you' ||
+      (!state.blocked.includes(item.person) && !chatIsLocked(item.person)));
+    const stories = relayAndroidLayout ? groupStoryRows(visible) :
+      visible.map(story => ({story, latest: story, viewed: story.viewed, selected: state.story === story.id}));
     const own = stories.filter(({story}) => story.person === 'you');
     const contacts = stories.filter(({story}) => story.person !== 'you');
     const isMuted = ({story}) => (!isPhoneLayout() || relayAndroidLayout) && state.chats[story.person]?.statusMuted;
@@ -381,19 +417,19 @@ function renderSidebar() {
       action: 'story', value: story.id, selected
     })).join('');
     const section = (list, label) => list.length ? `<h2 class="list-label">${label}</h2>` + storyRows(list) : '';
-    sidebar.innerHTML = `${heading('Stories', button('plus', 'Add story', 'add-story', 'primary'))}
+    sidebar.innerHTML = `${heading('Updates', button('plus', 'Add story', 'add-story', 'primary'))}
       <div class="list${relayAndroidLayout ? ' story-list' : ''}">
         ${own.length ? storyRows(own) : row({visual: `<span class="status-icon">${icon('plus')}</span>`, title: 'Your story', subtitle: '<span>Share a status update</span>', action: 'add-story', value: ''})}
-        ${section(recent, relayAndroidLayout ? 'Recent stories' : 'Recent updates')}
-        ${section(viewed, relayAndroidLayout ? 'Viewed stories' : 'Viewed updates')}
-        ${section(muted, relayAndroidLayout ? 'Muted stories' : 'Muted updates')}
+        ${section(recent, 'Recent updates')}
+        ${section(viewed, 'Viewed updates')}
+        ${section(muted, 'Muted updates')}
       </div>`;
   } else if (state.tab === 'calls') {
     sidebar.innerHTML = `${heading('Calls', button('plus', 'New call', 'new-call', 'primary'))}<div class="list"><h2 class="list-label">Recent calls</h2>${state.calls.map((call, i) => row({
       visual: avatar(call.person), title: people[call.person].name,
       subtitle: `${icon(call.kind === 'outgoing' ? 'outgoing' : 'incoming')}<span class="${call.kind === 'missed' ? 'missed' : ''}">${escapeHtml(call.time)}${call.kind === 'missed' ? ' · Missed' : ''}</span>`,
       end: `<span class="chevron">${icon(call.video ? 'video' : 'calls')}</span>`, action: 'call-details', value: i, selected: state.call === i
-    })).join('')}</div>`;
+    })).join('') || '<p class="empty-list">Your recent calls will appear here.</p>'}</div>`;
   } else {
     sidebar.innerHTML = `${heading('Settings')}<div class="list">${settingsRows()}</div>`;
   }
@@ -419,7 +455,7 @@ function header(title, subtitle = '', visual = '', actions = '', contactId = '')
     identity = `<h2 class="contact-trigger-heading">
       <button class="contact-trigger" type="button" data-action="contact" data-value="${contactId}" aria-haspopup="dialog"
         aria-label="View contact profile for ${name}">${visual}
-        <span class="detail-heading"><strong class="contact-name">${name}</strong>
+        <span class="detail-heading"><strong class="contact-name${people[contactId]?.phone === title ? ' number-name' : ''}">${name}</strong>
           <span class="contact-subtitle ${online ? 'online' : ''}">${online ? 'Online' : 'Contact'}</span>
         </span>
       </button></h2><div class="contact-static">${visual}${heading}</div>`;
@@ -431,6 +467,18 @@ function emptyPanel(name, title, description) {
   return `<div class="empty-panel"><div class="empty-inner"><span class="status-icon">${icon(name)}</span><h2>${title}</h2><p>${description}</p></div></div>`;
 }
 
+function messageText(text) {
+  // Make explicit links useful without leaking conversations to a preview service.
+  if (/^https?:\/\/[^\s]+$/i.test(text)) {
+    try {
+      const url = new URL(text);
+      if (!url.username && !url.password) return `<a class="chat-link" href="${escapeHtml(url.href)}" rel="noopener noreferrer" target="_blank">
+        <strong>${escapeHtml(url.hostname)}</strong><span>${escapeHtml(text)}</span></a>`;
+    } catch { /* Keep invalid links as ordinary text. */ }
+  }
+  return `<p>${escapeHtml(text)}</p>`;
+}
+
 function messageMarkup(message, id, index) {
   const picture = message.scene ? `<span class="message-image scene scene-${message.scene}" role="img" aria-label="${escapeHtml(message.imageLabel || 'Sunrise over Cedar Ridge')}"></span>` : '';
   const attachment = message.file ? '<span class="file-label">Attachment</span>' : '';
@@ -439,9 +487,10 @@ function messageMarkup(message, id, index) {
     ${avatar(message.contactId)}<span><strong>${escapeHtml(people[message.contactId].name)}</strong><small>Shared contact</small></span>
   </button>` : '';
   return `<article class="message ${message.sent ? 'sent' : ''}" data-message="${index}" data-chat-id="${id}">
-    ${picture}${attachment}${shared || (message.media ? relayComposerMessage(message) : `<p>${escapeHtml(message.text)}</p>`)}
+    ${picture}${attachment}${shared || (message.media ? relayComposerMessage(message) : messageText(message.text))}
     ${message.liveId && !message.sent && people[id].group ? `<span class="file-label">${escapeHtml(relayLiveSenderLabel(message))}</span>` : ''}
     <time>${message.starred ? icon('star') : ''}${escapeHtml(message.time)}${message.sent && !message.liveId ? icon('check') : ''}${relayLiveDeliveryLabel(message)}</time>
+    ${message.media || /^https?:/.test(message.text) ? button('forward','Forward message','forward','forward-message',index) : ''}
     <button type="button" class="message-star" data-action="star-message" data-value="${index}" aria-label="${message.starred ? 'Unstar message' : 'Star message'}" aria-pressed="${Boolean(message.starred)}">${icon('star')}</button>
   </article>`;
 }
@@ -449,34 +498,39 @@ function messageMarkup(message, id, index) {
 function conversation() {
   const id = state.chat;
   const chat = state.chats[id];
+  if (chatIsLocked(id)) return emptyPanel('lock', 'Locked chat', 'Select the chat and enter its PIN to open it.');
   if (!chat) return emptyPanel('chats', 'Your conversations', 'Choose a chat or start a new one.');
   const person = people[id];
   const subtitle = person.group ? 'Group chat' : person.online ? 'Online' : 'Contact';
   const title = header(person.name, `<p class="${person.online ? 'online' : ''}">${subtitle}</p>`, avatar(id),
-    (person.group || chat.liveTopic ? '' : button('video', 'Video call', 'start-video', 'plain', id) + button('calls', 'Voice call', 'start-call', 'plain', id)) +
-    (relayAndroidLayout ? androidChatActions(id) : button('more', 'Conversation actions', 'chat-menu', 'plain', id)), person.group || chat.liveTopic ? '' : id);
-  const messages = chat.messages.length
-    ? '<div class="day-marker">' + (['Yesterday', 'Monday', 'Sunday'].includes(chat.messages[0].time) ? chat.messages[0].time : 'Today') + '</div>' + chat.messages.map((message, index) => messageMarkup(message, id, index)).join('')
-    : '<p class="empty-list">No messages yet.</p>';
+    (person.group || (chat.liveTopic && !relayPhoneRegistration) ? '' : button('video', 'Video call', 'start-video', 'plain', id) + button('calls', 'Voice call', 'start-call', 'plain', id)) +
+    (isPhoneLayout() || chat.liveTopic ? androidChatActions(id) : button('more', 'Conversation actions', 'chat-menu', 'plain', id)), person.group ? '' : id);
+  let previousDay;
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const messages = chat.messages.map((message, index) => {
+    const date = new Date(message.createdAt || 0);
+    const day = !message.createdAt ? (['Yesterday','Monday','Sunday'].includes(message.time) ? message.time : 'Today')
+      : date.toDateString() === today.toDateString() ? 'Today'
+      : date.toDateString() === yesterday.toDateString() ? 'Yesterday'
+      : date.toLocaleDateString(undefined, {day:'numeric', month:'short', year:'numeric'});
+    const separator = previousDay === day ? '' : '<div class="day-marker">' + escapeHtml(day) + '</div>';
+    previousDay = day;
+    return separator + messageMarkup(message, id, index);
+  }).join('') || '<p class="empty-list">No messages yet.</p>';
   return `${title}<div data-chat-theme="${relayChatTheme(chat)}" class="message-scroll ${state.preferences['Show message wallpaper'] ? '' : 'no-wallpaper'} ${state.preferences['Larger message text'] ? 'large-text' : ''}"><div class="message-stack">${messages}</div></div>
-    ${state.blocked.includes(id) ? '<div class="composer blocked-note">You blocked this contact. Use conversation actions to unblock.</div>' : chat.liveTopic ? relayLiveComposer(id) : relayAndroidLayout ? relayAndroidComposer() : `
-      <form class="composer" id="message-form" data-composer-chat="${id}">
-        ${button('plus', 'Add attachment', 'attach', 'plain')}
-        <input type="file" id="attachment" aria-label="Choose attachment">
-        <textarea id="message" rows="1" maxlength="2000" placeholder="Write a message…" aria-label="Message"
-          enterkeyhint="${state.preferences['Enter to send'] ? 'send' : 'enter'}"></textarea>
-        <button class="icon-button primary" type="submit" aria-label="Send message" title="Send message">${icon('send')}</button>
-      </form>`}
+    ${state.blocked.includes(id) ? '<div class="composer blocked-note">You blocked this contact. Use conversation actions to unblock.</div>' : chat.liveTopic ? relayLiveComposer(id) : relayAndroidComposer()}
   `;
 }
 
 function storyViewer() {
   const story = state.stories.find(item => item.id === state.story);
-  if (!story) return emptyPanel('stories', 'Stories', 'Choose an update to view it.');
+  if (!story || !storySequence(story).includes(story)) return emptyPanel('stories', 'Updates', 'Choose an update to view it.');
   const sequence = storySequence(story);
   const index = sequence.indexOf(story);
   const name = story.person === 'you' ? 'Your story' : people[story.person].name;
-  return `${header(name, `<p>${escapeHtml(storyPostingTime(story))}</p>`, avatar(story.person), story.person === 'you' ? button('trash', 'Delete story', 'delete-story', 'plain') : '')}
+  return `${header(name, `<p>${escapeHtml(storyPostingTime(story))}</p>`, avatar(story.person), story.person === 'you' ? button('trash', relayPhoneRegistration ? 'Remove from this device' : 'Delete story', 'delete-story', 'plain') : '')}
     <div class="story-stage"><div class="story scene scene-${story.scene}" aria-label="Story viewer">
       <div class="story-indicators" aria-hidden="true">${sequence.map((_, i) => `<span class="${i === index ? 'current' : ''}"></span>`).join('')}</div>
       <div class="story-controls">
@@ -570,13 +624,13 @@ function render({keepScroll = true, scrollToEnd = true} = {}) {
   const lastScroll = keepScroll ? sidebar.querySelector('.list')?.scrollTop : 0;
   workspace.classList.toggle('mobile-detail', state.mobileDetail);
   document.body.classList.toggle('reduce-motion', Boolean(state.preferences['Reduce motion']));
-  document.querySelector('.profile-shortcut').innerHTML = avatar('you');
   renderSidebar();
   if (lastScroll) sidebar.querySelector('.list').scrollTop = lastScroll;
-  navigation.classList.toggle('desktop-navigation', !isPhoneLayout());
   const activeTab = desktopSettingsOpen() ? 'chats' : state.tab;
-  navigation.innerHTML = tabs.filter(([id]) => isPhoneLayout() || id !== 'settings').map(([id, name]) =>
-    `<button type="button" class="nav-button" data-tab="${id}" ${activeTab === id ? 'aria-current="page"' : ''}>${icon(relayAndroidLayout && id === 'stories' ? 'storyCards' : id)}${name}</button>`).join('');
+  navigation.innerHTML = tabs.map(([id, name]) =>
+    `<button type="button" class="nav-button" data-tab="${id}" ${activeTab === id ? 'aria-current="page"' : ''}>
+      <span class="nav-icon">${icon(id)}</span>${name}</button>`).join('');
+  updateUnreadBadge();
   renderDetail(scrollToEnd);
   renderConversationSearchResults();
 }
@@ -608,11 +662,12 @@ function mainMenuItems() {
     menuItem('Starred messages', 'starred', '', 'star'),
     relayPhoneRegistration ? '' : menuItem('Linked devices', 'menu-setting', 'devices', 'devices'),
     menuItem('Chat shortcuts', 'shortcuts', '', 'pin'),
-    relayAndroidLayout ? '' : menuItem('Settings', 'menu-setting', '', 'settings')
+    menuItem('Settings', 'menu-setting', '', 'settings')
   ].join('');
 }
 
 function openTab(tab) {
+  unlockedChat = null;
   if (state.tab !== tab) {
     state.search = '';
     state.selecting = false;
@@ -625,11 +680,14 @@ function openTab(tab) {
 }
 
 function openChat(id) {
+  if (chatIsLocked(id)) return promptChatLock(id, 'open');
+  unlockedChat = state.chats[id]?.lock ? id : null;
   state.tab = 'chats';
   state.chat = id;
   if (relayPhoneRegistration) relayOpenedRoom = id;
   state.mobileDetail = true;
   state.chats[id] ||= {messages: []};
+  delete state.chats[id].hiddenLocally;
   state.chats[id].unread = 0;
   saveDemo();
   render();
@@ -637,6 +695,7 @@ function openChat(id) {
 }
 
 function openSetting(id) {
+  unlockedChat = null;
   state.tab = 'settings';
   state.setting = id;
   state.mobileDetail = true;
@@ -713,14 +772,16 @@ function chatActionItems(ids, selection = false) {
     actions.push(menuItem(everyone('archived') ? 'Unarchive' : 'Archive', 'archive', value, 'archive'));
   }
   if (id) {
-    actions.push(menuItem(state.shortcuts.includes(id) ? 'Remove shortcut' : 'Add shortcut', 'shortcut', id));
-    if (!state.chats[id].liveTopic) actions.push(menuItem(people[id].group ? 'View group' : 'View contact', 'contact', id, 'person'));
+    actions.push(menuItem(state.shortcuts.includes(id) ? 'Remove chat shortcut' : 'Add chat shortcut', 'shortcut', id, 'next'));
+    actions.push(menuItem(people[id].group ? 'View group' : 'View contact', 'contact', id, 'person'));
   }
-  actions.push(menuItem(everyone('unread') ? 'Mark read' : 'Mark unread', 'mark-unread', value));
-  if (selection) actions.push(menuItem('Select all', 'select-all'));
-  actions.push(menuItem(everyone('favorite') ? 'Remove from favorites' : 'Add to favorites', 'favorite', value, 'star'));
-  actions.push(menuItem(ids.some(target => state.chats[target].liveTopic) ? 'Clear local history' : 'Clear chat', 'clear-chat', value));
-  if (ids.some(target => !people[target].group)) actions.push(menuItem(ids.filter(target => !people[target].group).every(target => state.blocked.includes(target)) ? 'Unblock' : 'Block', 'block', value));
+  actions.push(menuItem(everyone('unread') ? 'Mark as read' : 'Mark as unread', 'mark-unread', value, 'chats'));
+  if (selection) actions.push(menuItem('Select all', 'select-all', '', 'check'));
+  if (id) actions.push(menuItem(state.chats[id].lock ? 'Remove chat lock' : 'Lock chat', 'chat-lock', id, 'lock'));
+  actions.push(menuItem(everyone('favorite') ? 'Remove from Favourites' : 'Add to Favourites', 'favorite', value, 'star'));
+  actions.push(menuItem('Add to list', 'chat-lists', value, 'plus'));
+  actions.push(menuItem('Clear chat', 'clear-chat', value, 'trash'));
+  if (ids.some(target => !people[target].group)) actions.push(menuItem(ids.filter(target => !people[target].group).every(target => state.blocked.includes(target)) ? 'Unblock' : 'Block', 'block', value, 'ban'));
   if (!selection && !state.chats[id].liveTopic) actions.push(menuItem('Delete', 'delete-chat', value, 'trash'));
   return actions.join('');
 }
@@ -732,7 +793,7 @@ function chatActionMenu(ids, selection = false) {
 function androidChatActions(id) {
   return `<div class="android-chat-action-anchor">
     <button class="icon-button plain" type="button" data-action="chat-menu" data-value="${id}"
-      aria-label="Conversation actions" aria-controls="android-chat-actions" aria-expanded="false">${icon('more')}</button>
+      aria-label="Conversation actions" aria-controls="android-chat-actions" aria-expanded="false">${icon('overflow')}</button>
     <div class="android-chat-actions" id="android-chat-actions" role="group" aria-label="Conversation actions" hidden>
       ${chatActionItems([id])}
     </div>
@@ -759,19 +820,20 @@ function openAndroidChatActions(menu) {
 function showChatPressActions(id) {
   if (!state.chats[id]) return;
   if (!state.selected.has(id)) chooseChat(id);
-  if (relayAndroidLayout) openAndroidChatActions(sidebar.querySelector('#android-selection-actions'));
+  openAndroidChatActions(sidebar.querySelector('#android-selection-actions'));
 }
 
-function closeAndroidSections(restoreFocus = false) {
-  if (!androidSections.open) return false;
-  androidSections.open = false;
-  if (restoreFocus) androidSections.querySelector('summary').focus({preventScroll: true});
+function closeMainMenu(restoreFocus = false) {
+  if (!mainMenu.open) return false;
+  mainMenu.open = false;
+  if (restoreFocus) mainMenu.querySelector('summary').focus({preventScroll: true});
   return true;
 }
 
 function contactPicker(title, action) {
   if (relayPhoneRegistration && action === 'pick-chat') return relayPhoneChatForm(false);
-  const contacts = Object.keys(people).filter(id => action !== 'dial' || !people[id].group);
+  const contacts = Object.keys(people).filter(id => action !== 'dial' || (!people[id].group && (!relayPhoneRegistration || state.chats[id]?.liveTopic && !state.blocked.includes(id) && !chatIsLocked(id))));
+  if (!contacts.length) return showDialog(title, '<p>Start a direct chat first to call a contact.</p>');
   showDialog(title, contacts.map(id => row({visual: avatar(id), title: people[id].name, subtitle: people[id].group ? 'Group chat' : 'Contact', action, value: id})).join(''));
 }
 
@@ -788,7 +850,7 @@ function newGroup(withContact) {
 
 function starredMessages() {
   const messages = Object.entries(state.chats).flatMap(([id, chat]) =>
-    chat.messages.flatMap((message, index) => message.starred ? row({
+    chat.lock ? [] : chat.messages.flatMap((message, index) => message.starred ? row({
       visual: avatar(id), title: people[id].name, subtitle: `<span>${escapeHtml(message.text)}</span>`,
       action: 'profile-show-message', value: `${id}:${index}`
     }) : []));
@@ -796,6 +858,7 @@ function starredMessages() {
 }
 
 function startCall(id, video) {
+  if (relayPhoneRegistration) return startDirectCall(id, video);
   showDialog(video ? 'Video call' : 'Voice call', `<div class="dial-card">${avatar(id)}<strong>${escapeHtml(people[id].name)}</strong><p>Start a simulated call and add it to your history.</p>
     <button type="button" class="primary-button" data-action="${video ? 'connect-video' : 'connect-call'}" data-value="${id}">${icon(video ? 'video' : 'calls')}Start demo call</button></div>`);
 }
@@ -809,11 +872,12 @@ function appendChatMessage(id, text, extra = {}, {durable = false, unread = fals
   const chat = state.chats[id] ||= {messages: []};
   const now = Date.now();
   const expiration = relayDisappearingOptions[chat.disappearing];
-  const previous = {time: chat.time, updated: chat.updated, unread: chat.unread};
+  const previous = {time: chat.time, updated: chat.updated, unread: chat.unread, hiddenLocally: chat.hiddenLocally};
+  delete chat.hiddenLocally;
   chat.time = timeNow();
   chat.updated = now;
   if (unread) chat.unread = (chat.unread || 0) + 1;
-  chat.messages.push({text, time: chat.time, sent: true, ...extra, ...(expiration ? {expiresAt: now + expiration} : {})});
+  chat.messages.push({text, createdAt: now, time: chat.time, sent: true, ...extra, ...(expiration ? {expiresAt: now + expiration} : {})});
   if (saveDemo(durable)) return true;
   chat.messages.pop();
   Object.assign(chat, previous);
@@ -831,6 +895,15 @@ function sendMessage(field) {
 function showContact(id) {
   const person = people[id];
   if (!person) return;
+  if (state.chats[id]?.liveTopic) {
+    const details = person.group ? (state.chats[id].liveMembers.length + 1) + ' members' : person.phone || 'Private chat';
+    showDialog(person.group ? 'Group info' : 'Contact info', `<div class="dial-card">${avatar(id)}
+      <strong>${escapeHtml(person.name)}</strong><p>${escapeHtml(details)}</p>
+      ${person.group ? '' : menuItem(state.chats[id].business ? 'Remove business label' : 'Mark as business', 'business-label', id, 'edit')}
+      ${menuItem('Open conversation', 'pick-chat', id, 'chats')}</div>`);
+    return;
+  }
+  if (chatIsLocked(id)) return promptChatLock(id, 'open');
   if (!person.group && (!isPhoneLayout() || relayAndroidLayout)) return relayShowContactProfile(id);
   const members = person.members?.map(member => people[member].name).join(', ');
   showDialog(person.group ? 'Group info' : 'Contact info', `<div class="dial-card">${avatar(id)}
@@ -876,11 +949,10 @@ const actions = {
   'select-chat': chooseChat,
   'exit-selection': exitSelection,
   'selection-menu': () => {
-    if (!relayAndroidLayout) chatActionMenu([...state.selected], true);
-    else if (!closeAndroidChatActions(true)) openAndroidChatActions(sidebar.querySelector('#android-selection-actions'));
+    if (!closeAndroidChatActions(true)) openAndroidChatActions(sidebar.querySelector('#android-selection-actions'));
   },
   'chat-menu': id => {
-    if (relayAndroidLayout) {
+    if (isPhoneLayout() || state.chats[id]?.liveTopic) {
       if (!closeAndroidChatActions(true)) openAndroidChatActions(detail.querySelector('#android-chat-actions'));
     }
     else if (isPhoneLayout() || relayConnectedAuth || relayPhoneRegistration) chatActionMenu([id]);
@@ -890,9 +962,12 @@ const actions = {
     state.filter = filter;
     exitSelection();
     sidebar.querySelector('.list').scrollTop = 0;
-    sidebar.querySelector(`[data-action="filter"][data-value="${filter}"]`).focus();
+    const activeFilter = sidebar.querySelector(`[data-action="filter"][data-value="${filter}"]`);
+    activeFilter?.focus({preventScroll:true});
+    activeFilter?.scrollIntoView({block:'nearest',inline:'nearest'});
   },
   back: () => {
+    unlockedChat = null;
     state.mobileDetail = false;
     render({scrollToEnd: false});
     sidebar.querySelector('.is-selected, h1')?.focus({preventScroll: true});
@@ -913,7 +988,9 @@ const actions = {
     state.filter = state.chats[id]?.archived ? 'archived' : 'all';
     openChat(id);
   },
-  menu: () => showDialog('Menu', mainMenuItems()),
+  'chat-lock': id => promptChatLock(id, state.chats[id].lock ? 'remove' : 'set'),
+  'chat-lists': id => showConversationLists(targetChats(id)),
+  'header-camera': () => document.querySelector('#header-photo').click(),
   'new-group': newGroup,
   starred: starredMessages,
   shortcuts: showShortcuts,
@@ -927,11 +1004,21 @@ const actions = {
   mute: id => toggleChatProperty('muted', targetChats(id), 'Chat muted', 'Chat unmuted'),
   archive: id => toggleChatProperty('archived', targetChats(id), 'Chat archived', 'Chat restored'),
   favorite: id => toggleChatProperty('favorite', targetChats(id), 'Added to favorites', 'Removed from favorites'),
-  'delete-chat': id => confirmAction('Delete chat', 'Remove the selected conversation and its messages from this demo?', 'confirm-delete', id),
+  'delete-chat': id => {
+    if (targetChats(id).some(key => state.chats[key].lock)) return announce('Remove the chat lock before deleting.');
+    confirmAction('Delete chat', 'Remove the selected chats and their messages from this device?', 'confirm-delete', id);
+  },
   'confirm-delete': value => {
     const ids = targetChats(value);
     const removed = ids.flatMap(id => state.chats[id]?.messages || []);
-    ids.forEach(id => delete state.chats[id]);
+    for (const id of ids) {
+      const chat = state.chats[id];
+      // Sync returns all memberships. Keep the route so a deleted chat stays
+      // hidden until the person reopens it or receives a new message.
+      if (!chat?.liveTopic) delete state.chats[id];
+      else state.chats[id] = {liveTopic:chat.liveTopic, liveMembers:chat.liveMembers,
+        messages:[], hiddenLocally:true, updated:chat.updated};
+    }
     state.shortcuts = state.shortcuts.filter(id => !ids.includes(id));
     for (const list of state.chatLists) list.chats = list.chats.filter(id => !ids.includes(id));
     if (ids.includes(state.chat)) {
@@ -941,7 +1028,10 @@ const actions = {
     finishAction('Chat deleted');
     relayDeleteMessageAttachments(removed);
   },
-  'clear-chat': id => confirmAction('Clear chat', 'Remove the messages from the selected conversation?', 'confirm-clear', id),
+  'clear-chat': id => {
+    if (targetChats(id).some(chatIsLocked)) return announce('Unlock the chat before clearing messages.');
+    confirmAction('Clear chat', 'Remove all messages from the selected chats on this device?', 'confirm-clear', id);
+  },
   'confirm-clear': id => {
     const ids = targetChats(id);
     const removed = ids.flatMap(id => state.chats[id]?.messages || []);
@@ -974,7 +1064,7 @@ const actions = {
   block: value => {
     const contacts = targetChats(value).filter(id => !people[id].group);
     if (contacts.every(id => state.blocked.includes(id))) setBlocked(contacts, false);
-    else confirmAction('Block contact', 'Blocked contacts can still appear in your history. Sending messages to them will be disabled in this demo.', 'confirm-block', value);
+    else confirmAction('Block contact', 'This device will stop sending and receiving messages in the selected direct chats until you unblock them.', 'confirm-block', value);
   },
   'confirm-block': value => setBlocked(targetChats(value), true),
   unblock: id => setBlocked([id], false),
@@ -989,7 +1079,8 @@ const actions = {
   attach: () => document.querySelector('#attachment').click(),
   'add-story': () => showDialog('Add story', `<form id="story-form" class="dialog-body">
     <label class="field-label">Status update<textarea class="text-field" name="text" maxlength="160" rows="3" placeholder="What’s new?" required></textarea></label>
-    <button class="primary-button" type="submit">Post story</button></form>`),
+    ${relayPhoneRegistration ? updateAudience() : ''}
+    <button class="primary-button" type="submit" ${relayPhoneRegistration && !shareTargets(null,true).length ? 'disabled' : ''}>Post story</button></form>`),
   story: openStory,
   'relative-story': delta => {
     const current = state.stories.find(story => story.id === state.story);
@@ -1004,7 +1095,7 @@ const actions = {
     state.mobileDetail = false;
     saveDemo();
     render();
-    announce('Story deleted');
+    announce(relayPhoneRegistration ? 'Removed from this device' : 'Story deleted');
   },
   'call-details': index => {
     state.call = Number(index);
@@ -1012,6 +1103,11 @@ const actions = {
     render();
   },
   'new-call': () => contactPicker('New call', 'dial'),
+  'business-label': id => {
+    if (!state.chats[id] || people[id].group) return;
+    state.chats[id].business = !state.chats[id].business;
+    finishAction(state.chats[id].business ? 'Business label added' : 'Business label removed');
+  },
   dial: id => startCall(id, false),
   'start-call': id => startCall(id, false),
   'start-video': id => startCall(id, true),
@@ -1030,7 +1126,7 @@ const actions = {
   },
   'desktop-settings-close': () => {
     openTab('chats');
-    sidebar.querySelector('[data-action="menu"]')?.focus({preventScroll: true});
+    mainMenu.querySelector('summary').focus({preventScroll: true});
   }
 };
 
@@ -1043,15 +1139,15 @@ document.addEventListener('click', event => {
   }
   const control = event.target.closest('[data-action]');
   if (!event.target.closest('.android-chat-action-anchor')) closeAndroidChatActions();
-  if (!androidSections.contains(event.target)) closeAndroidSections();
-  const tab = event.target.closest('[data-tab].nav-button, .profile-shortcut');
+  if (!mainMenu.contains(event.target)) closeMainMenu();
+  const tab = event.target.closest('.nav-button[data-tab]');
   if (tab) {
     openTab(tab.dataset.tab);
-    if (!closeAndroidSections(true)) navigation.querySelector(`[data-tab="${tab.dataset.tab}"]`)?.focus({preventScroll: true});
+    navigation.querySelector(`[data-tab="${tab.dataset.tab}"]`)?.focus({preventScroll: true});
     return;
   }
   if (!control) return;
-  if (androidSections.contains(control)) closeAndroidSections(true);
+  if (mainMenu.contains(control)) closeMainMenu(true);
   if (control.closest('#android-selection-actions')) closeAndroidChatActions(true);
   const fromAndroidMenu = control.closest('#android-chat-actions') && closeAndroidChatActions(true);
   actions[control.dataset.action]?.(control.dataset.value);
@@ -1062,7 +1158,7 @@ document.addEventListener('click', event => {
 
 document.addEventListener('focusin', event => {
   if (!event.target.closest('.android-chat-action-anchor') && !isLongPressRelease()) closeAndroidChatActions();
-  if (!androidSections.contains(event.target)) closeAndroidSections();
+  if (!mainMenu.contains(event.target)) closeMainMenu();
 });
 
 const formActions = {
@@ -1096,6 +1192,7 @@ const formActions = {
   'story-form': storyForm => {
     const text = new FormData(storyForm).get('text').trim();
     if (!text) return;
+    if (relayPhoneRegistration) return postPrivateUpdate(storyForm, text);
     const postedAt = Date.now();
     const id = `story-${postedAt}`;
     state.stories.unshift({id, person: 'you', scene: 'text', text, time: 'Just now', postedAt, viewed: true});
@@ -1143,11 +1240,11 @@ document.addEventListener('change', event => {
 });
 
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && (closeAndroidChatActions(true) || closeAndroidSections(true))) {
+  if (event.key === 'Escape' && (closeAndroidChatActions(true) || closeMainMenu(true))) {
     event.preventDefault();
     return;
   }
-  if (relayAndroidLayout && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+  if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
     const chat = event.target.closest('[data-action="chat"]');
     if (chat) {
       event.preventDefault();
@@ -1231,7 +1328,7 @@ document.querySelector('#logo').innerHTML = icon('logo');
 if (relayAndroidApp) {
   window.relayAndroidBack = () => {
     if (dialog.open) dialog.close();
-    else if (closeAndroidChatActions(true) || closeAndroidSections(true)) return true;
+    else if (closeAndroidChatActions(true) || closeMainMenu(true)) return true;
     else if (state.selecting) exitSelection();
     else if (state.mobileDetail) actions.back();
     else if (state.tab !== 'chats') openTab('chats');
@@ -1239,3 +1336,107 @@ if (relayAndroidApp) {
     return true;
   };
 }
+
+// Local privacy screen. A successful PIN check is valid only while this chat is open.
+let unlockedChat = null;
+function chatIsLocked(id) {
+  return Boolean(state.chats?.[id]?.lock && id !== unlockedChat);
+}
+
+function promptChatLock(id, mode) {
+  const chat = state.chats[id];
+  if (!chat || !crypto.subtle) return announce('Chat lock needs a secure connection.');
+  const setup = mode === 'set';
+  const title = setup ? 'Lock chat' : mode === 'remove' ? 'Remove chat lock' : 'Unlock chat';
+  const pinField = (label, name) => `<label class="field-label">${label}
+    <input class="text-field" type="password" name="${name}" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" minlength="6" required></label>`;
+  showDialog(title, `<form id="chat-pin" class="auth-form">
+    <p>${setup ? 'Choose a six-digit PIN for this chat on this device. Keep it safe. There is no PIN recovery.' : 'Enter the six-digit PIN for this chat.'}</p>
+    ${pinField('Chat PIN', 'pin')}${setup ? pinField('Confirm PIN', 'confirmPin') : ''}
+    <p class="form-feedback" role="alert"></p><button type="submit" class="primary-button">${title}</button>
+  </form>`);
+  const form = dialog.querySelector('#chat-pin');
+  form.elements.pin.focus();
+  const account = relayActiveAccount()?.id;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const submit = form.querySelector('button');
+    if (submit.disabled) return;
+    const feedback = form.querySelector('.form-feedback');
+    const pin = form.elements.pin.value;
+    if (setup && pin !== form.elements.confirmPin.value) {
+      feedback.textContent = 'The PINs do not match.';
+      return;
+    }
+    submit.disabled = true;
+    const previous = chat.lock;
+    try {
+      const salt = setup ? relayId() : previous.salt;
+      const encode = value => new TextEncoder().encode(value);
+      const key = await crypto.subtle.importKey('raw', encode(pin), 'PBKDF2', false, ['deriveBits']);
+      const bytes = await crypto.subtle.deriveBits({name:'PBKDF2', salt:encode(salt), iterations:600000, hash:'SHA-256'}, key, 256);
+      const digest = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+      if (!dialog.open || !form.isConnected || document.hidden || account !== relayActiveAccount()?.id) return;
+      if (chat !== state.chats[id] || previous !== chat.lock) {
+        feedback.textContent = 'The chat changed. Close this window and try again.';
+        return;
+      }
+      if (!setup && digest !== previous.digest) {
+        form.reset();
+        feedback.textContent = 'Incorrect PIN. Try again.';
+        form.elements.pin.focus();
+        return;
+      }
+      if (mode === 'open') {
+        unlockedChat = id;
+        return actions['pick-chat'](id);
+      }
+      if (setup) chat.lock = {salt, digest};
+      else delete chat.lock;
+      if (!saveDemo(true)) {
+        chat.lock = previous;
+        feedback.textContent = 'Could not save the lock. Check device storage.';
+        return;
+      }
+      if (state.chat === id) {
+        unlockedChat = null;
+        if (setup) { state.chat = null; state.mobileDetail = false; }
+      }
+      finishAction(setup ? 'Chat locked on this device' : 'Chat lock removed');
+    } catch {
+      feedback.textContent = 'Could not check the PIN. Try again.';
+    } finally {
+      submit.disabled = false;
+    }
+  };
+}
+
+function hideLockedChat() {
+  if (dialog.querySelector('#chat-pin') && dialog.open) dialog.close();
+  if (!unlockedChat) return;
+  unlockedChat = null;
+  if (dialog.open) dialog.close();
+  state.chat = null;
+  state.mobileDetail = false;
+  if (!workspace.hidden) render();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) hideLockedChat(); });
+window.addEventListener('pagehide', hideLockedChat);
+dialog.addEventListener('close', () => {
+  if (!dialog.open) dialog.querySelector('#chat-pin')?.reset();
+});
+
+document.querySelector('#header-photo').addEventListener('change', event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  showDialog('Photo preview', `<img class="camera-preview" alt="Selected photo" src="${url}">
+    <button type="button" class="primary-button" id="share-camera-photo">Send to a chat</button>
+    <button type="button" class="primary-button" data-action="close-dialog">Done</button>`);
+  dialog.querySelector('#share-camera-photo').onclick = () => chooseShareTarget({photo:file,text:file.name || 'Photo'}, null);
+  dialog.addEventListener('close', () => {
+    URL.revokeObjectURL(url);
+    relayNativeMediaCommand('release-capture');
+  }, {once: true});
+});

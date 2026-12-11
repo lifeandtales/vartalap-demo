@@ -1,7 +1,7 @@
 'use strict';
 
 const onboarding = document.querySelector('#onboarding');
-const profileShortcut = document.querySelector('.profile-shortcut');
+const headerActions = document.querySelector('.header-actions');
 const sampleNumber = '+1 202-555-0142';
 const demoPhoneNumber = relayNormalizeNumber(sampleNumber);
 const demoPin = '2468';
@@ -42,7 +42,8 @@ function relayAction(label, action, value = '', classes = 'text-button') {
 
 function relayShowOnboarding({eyebrow, title, description, content}) {
   workspace.hidden = true;
-  profileShortcut.hidden = true;
+  closeMainMenu();
+  headerActions.hidden = true;
   onboarding.hidden = false;
   onboarding.innerHTML = `
     <div class="onboarding-art" aria-hidden="true">
@@ -280,7 +281,8 @@ function relayShowWorkspace(session) {
   onboarding.replaceChildren();
   detail.replaceChildren();
   workspace.hidden = false;
-  profileShortcut.hidden = false;
+  headerActions.hidden = false;
+  headerActions.querySelector('.header-camera').innerHTML = icon('chatCamera');
   relayRestoreAccountData(session);
   render({keepScroll: false});
   if (relayPhoneRegistration) return relayStartLiveChats(session);

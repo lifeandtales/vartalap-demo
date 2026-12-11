@@ -3,33 +3,37 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f6f7fb">
+  <meta name="theme-color" content="#f4faf7">
   <meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob: https://uerfhveqfpuhqlsnhfbw.supabase.co wss://uerfhveqfpuhqlsnhfbw.supabase.co; object-src 'none'; base-uri 'none'">
   <title>वार्तालाप · Messages</title>
-  <link rel="stylesheet" href="styles.css?v=offline-051">
-  <script src="account-store.js?v=offline-051" defer></script>
-  <script src="pairing-qr.js" defer></script>
-  <script src="app.js?v=offline-051" defer></script>
-  <script src="contact-profile.js?v=phone-search-1" defer></script>
-  <script src="conversation-menu.js" defer></script>
-  <script src="composer-media.js" defer></script>
-  <script src="phone-contacts.js?v=offline-051" defer></script>
-  <script src="supabase-auth.js" defer></script>
-  <script src="live-chat.js?v=offline-051" defer></script>
-  <script src="phone-accounts.js?v=offline-051" defer></script>
-  <script src="account-ui.js?v=offline-051" defer></script>
+  <link rel="stylesheet" href="styles.css?v=880d94f8c6b7">
+  <script src="account-store.js?v=748958fdc5c3" defer></script>
+  <script src="pairing-qr.js?v=71f71d4362ab" defer></script>
+  <script src="app.js?v=31539739ccac" defer></script>
+  <script src="contact-profile.js?v=1accf5f333a2" defer></script>
+  <script src="conversation-menu.js?v=ffdde1f8c29b" defer></script>
+  <script src="composer-media.js?v=f7f408c300c8" defer></script>
+  <script src="phone-contacts.js?v=d3cef0949446" defer></script>
+  <script src="supabase-auth.js?v=a06c30dbf32d" defer></script>
+  <script src="live-chat.js?v=179fb3dc56eb" defer></script>
+  <script src="assets/attachment-transfer.js?v=8fae2e58678d" defer></script>
+  <script src="phone-accounts.js?v=06cc9ad88597" defer></script>
+  <script src="assets/direct-calls.js?v=34c16d09d1ce" defer></script>
+  <script src="assets/chat-sharing.js?v=4c8e799782d3" defer></script>
+  <script src="account-ui.js?v=1a5230a6eed2" defer></script>
 </head>
 <body>
   <div class="frame">
     <header class="masthead">
       <div class="wordmark"><span class="logo" id="logo"></span><span lang="hi">वार्तालाप</span><span class="period">.</span></div>
-      <details class="android-sections" hidden>
-        <summary class="android-menu-trigger">Sections</summary>
-        <div class="android-chat-actions android-sections-panel" id="android-sections-panel">
-          <div class="android-section-tools"></div>
-        </div>
-      </details>
-      <button class="profile-shortcut" type="button" data-tab="settings" aria-label="Open your settings" hidden><span class="avatar" data-person="you">AR</span></button>
+      <div class="header-actions" hidden>
+        <button type="button" class="icon-button plain header-camera" aria-label="Camera" data-action="header-camera"></button>
+        <input type="file" id="header-photo" accept="image/*" capture="environment" hidden>
+        <details class="main-menu">
+          <summary aria-label="Main menu" title="Main menu" class="icon-button plain"></summary>
+          <div class="android-chat-actions main-menu-items"></div>
+        </details>
+      </div>
     </header>
     <main id="onboarding" class="onboarding" hidden></main>
     <main class="workspace" id="workspace" hidden>

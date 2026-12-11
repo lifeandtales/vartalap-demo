@@ -12,7 +12,7 @@ Object.assign(paths, {
   link: '<path d="m10 14 4-4m-6 6-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2 8a3.5 3.5 0 0 0 5 0l4-4a3.5 3.5 0 0 0-5-5l-1 1"/>'
 });
 
-const relayChatThemes = {relay: 'वार्तालाप blue', grove: 'Grove', lilac: 'Lilac', sunset: 'Sunset'};
+const relayChatThemes = {relay: 'वार्तालाप mint', grove: 'Grove', lilac: 'Lilac', sunset: 'Sunset'};
 const relayDisappearingOptions = {off: 0, day: 86400000, week: 604800000, months: 7776000000};
 const relayDisappearingLabels = {off: 'Off', day: '24 hours', week: '7 days', months: '90 days'};
 let contactProfileId = '';
@@ -29,6 +29,16 @@ function relayScheduleExpiry() {
   const now = Date.now();
   let next = Infinity;
   const expired = [];
+  const previousStories = state.stories.length;
+  state.stories = state.stories.filter(story => !story.expiresAt || story.expiresAt > now);
+  if (state.stories.length !== previousStories) {
+    if (state.story && !state.stories.some(item => item.id === state.story)) {
+      state.story = null;
+      if (state.tab === 'stories') state.mobileDetail = false;
+    }
+    saveDemo();
+  }
+  for (const story of state.stories) if (story.expiresAt) next = Math.min(next, story.expiresAt);
   for (const chat of Object.values(state.chats)) {
     const live = chat.messages.filter(message => !message.expiresAt || message.expiresAt > now);
     if (live.length !== chat.messages.length) {

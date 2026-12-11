@@ -27,6 +27,7 @@ function relayIsLiveConnection(connection) {
 function relayStopLiveChats() {
   const connection = relayLiveConnection;
   relayLiveConnection = null;
+  endDirectCall(undefined, false);
   if (!connection) return;
   clearInterval(connection.timer);
   connection.client?.removeAllChannels().catch(() => {});
@@ -77,13 +78,14 @@ function relayRegisterLiveChat(conversation, group, members, label = '') {
   const me = relayLiveAccountUuid(relaySession.accountId);
   const peers = participants.includes(me) ? participants.filter(user => user !== me) : [];
   const updated = oldPerson?.name !== name || chat.liveMembers?.join(',') !== peers.join(',');
-  people[key] = state.connectedPeople[key] = {name, group, members: [], color: group ? '#e1dcfa' : '#d6e7fa'};
+  people[key] = state.connectedPeople[key] = {name, group, members: [], color: group ? '#e5e3f8' : '#d7f1e8'};
   chat.liveTopic = topic;
   chat.liveMembers = peers;
   return {key, updated};
 }
 
 function relayRefreshLiveView(key, receiving = false) {
+  updateUnreadBadge();
   if (state.tab === 'chats' && state.chat === key && (!isPhoneLayout() || state.mobileDetail)) {
     const scroll = detail.querySelector('.message-scroll');
     const atBottom = receiving && (!scroll || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24);
@@ -94,7 +96,7 @@ function relayRefreshLiveView(key, receiving = false) {
   }
 }
 
-function relayAcceptLiveEvent(connection, key, peer, event, payload) {
+function relayAcceptLiveEvent(connection, key, peer, event, payload, media) {
   if (!relayIsLiveConnection(connection) || state.blocked.includes(key)) return;
   const chat = state.chats[key];
   const id = relayCanonicalLiveId(payload?.id);
@@ -115,8 +117,8 @@ function relayAcceptLiveEvent(connection, key, peer, event, payload) {
   if (typeof payload.text !== 'string' || payload.text.length > 2000 || !payload.text.trim()) return;
   const existing = chat.messages.some(item => !item.sent && item.liveId === id && item.liveSender === peer);
   if (!existing) {
-    const unread = state.tab !== 'chats' || state.chat !== key || (isPhoneLayout() && !state.mobileDetail);
-    if (!appendChatMessage(key, payload.text.trim(), {liveId: id, liveSender: peer, sent: false}, {durable: true, unread})) return;
+    const unread = chatIsLocked(key) || state.tab !== 'chats' || state.chat !== key || (isPhoneLayout() && !state.mobileDetail);
+    if (!appendChatMessage(key, payload.text.trim(), {liveId: id, liveSender: peer, sent: false, media}, {durable: true, unread})) return;
     relayRefreshLiveView(key, true);
   }
   // A replay gets another receipt even when the original receipt was lost.
@@ -124,13 +126,27 @@ function relayAcceptLiveEvent(connection, key, peer, event, payload) {
   return true;
 }
 
-function relayTransmitLive(connection, key, peer, event, payload) {
+function relayTransmitLive(connection, key, peer, event, payload, file = false) {
   const route = connection.channels.get(key)?.get(peer)?.outbound;
   if (!relayIsLiveConnection(connection) || !route) return false;
   if (route.status !== 'SUBSCRIBED' && !(relayPhoneRegistration && event === 'chat-text')) return false;
   if (relayPhoneRegistration) {
+    const transfers = connection.sending ||= new Set();
+    const token = event + ':' + payload.id + ':' + peer;
+    if (transfers.has(token)) return false;
+    // Finish a recipient's attachment before staging the next one. Otherwise a
+    // large group can consume the entire quota with only partial uploads.
+    if (file && (connection.uploading || connection.fileRetryAt > Date.now())) return false;
+    if (file) connection.uploading = true;
+    transfers.add(token);
     relaySendPhonePacket(connection, key, route, peer, event, payload).catch(() => {
       if (relayIsLiveConnection(connection)) announce('Message could not be sent. Retrying…');
+    }).finally(() => {
+      transfers.delete(token);
+      if (file) {
+        connection.uploading = false;
+        relayFlushLiveQueue(connection);
+      }
     });
   } else {
     route.channel.send({type: 'broadcast', event, payload}).catch(() => {});
@@ -190,7 +206,8 @@ function relayFlushLiveQueue(connection = relayLiveConnection) {
         const attemptId = message.liveId + ':' + peer;
         const retry = connection.retry.get(attemptId);
         if (retry?.next > now) continue;
-        if (!relayTransmitLive(connection, key, peer, 'chat-text', {id: message.liveId, text: message.text})) continue;
+        if (!relayTransmitLive(connection, key, peer, 'chat-text',
+            {id: message.liveId, text: message.text}, Boolean(message.media?.key))) continue;
         const delay = Math.min((retry?.delay || 2500) * 2, 30000);
         connection.retry.set(attemptId, {next: now + delay, delay});
         if (!--budget) return;
@@ -291,20 +308,24 @@ function relayLiveDeliveryLabel(message) {
 function relayLiveComposer(id) {
   return `<div class="live-composer">
     <p class="live-chat-status" data-live-status role="status">${relayLiveStatus(id)}</p>
-    <form class="composer" id="message-form" data-composer-chat="${id}">
-      <textarea id="message" rows="1" maxlength="2000" placeholder="Message…" aria-label="Message"
-        enterkeyhint="${state.preferences['Enter to send'] ? 'send' : 'enter'}"></textarea>
+    ${relayPhoneRegistration ? relayAndroidComposer() : `<form class="composer" id="message-form" data-composer-chat="${id}">
+      <textarea id="message" rows="1" maxlength="2000" placeholder="Message…" aria-label="Message"></textarea>
       <button class="icon-button primary" type="submit" aria-label="Send message">${icon('send')}</button>
-    </form>
+    </form>`}
   </div>`;
 }
 
 function relaySendLiveText(field) {
-  const key = state.chat;
+  if (!relayQueueLiveMessage(state.chat, field.value.trim())) return;
+  field.value = '';
+  render();
+  detail.querySelector('#message')?.focus();
+}
+
+function relayQueueLiveMessage(key, text, media) {
   const chat = state.chats[key];
-  const text = field.value.trim();
-  if (!text || state.blocked.includes(key)) return;
-  if (!chat.liveMembers?.length) {
+  if (!text || text.length > 2000 || state.blocked.includes(key) || chatIsLocked(key)) return false;
+  if (!chat?.liveMembers?.length) {
     announce('This conversation has no verified recipient on this device.');
     return;
   }
@@ -314,14 +335,12 @@ function relaySendLiveText(field) {
     const lifetime = relayDisappearingOptions[chat.disappearing] || 7 * 86400000;
     delivery.deadline = Date.now() + Math.min(lifetime, 7 * 86400000);
   }
-  if (!appendChatMessage(key, text, {liveId: crypto.randomUUID(), delivery}, {durable: true})) {
+  if (!appendChatMessage(key, text, {liveId: crypto.randomUUID(), delivery, media}, {durable: true})) {
     announce('This device could not save the message. Your draft is still here.');
     return;
   }
-  field.value = '';
-  render();
-  detail.querySelector('#message')?.focus();
   relayFlushLiveQueue();
+  return true;
 }
 
 function relayShowLiveChatForm(group) {

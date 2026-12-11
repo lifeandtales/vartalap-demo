@@ -76,34 +76,31 @@ function renderConversationSearchResults() {
   results.hidden = !query;
 }
 
-function showConversationLists(id) {
+function showConversationLists(targets) {
+  const ids = (Array.isArray(targets) ? targets : [targets]).filter(id => state.chats[id]);
+  if (!ids.length) return;
   const listRows = state.chatLists.map(list => {
-    const included = list.chats.includes(id);
-    return `<button type="button" class="contact-option chat-list-choice" data-action="desktop-toggle-list"
-        data-value="${id}:${list.id}" aria-pressed="${included}">
+    const included = ids.every(id => list.chats.includes(id));
+    return `<button type="button" class="contact-option chat-list-choice" data-action="toggle-chat-list"
+        data-value="${list.id}" aria-pressed="${included}">
       <span class="contact-option-icon">${icon('chats')}</span><span class="contact-option-label">${escapeHtml(list.name)}</span>
       <span class="contact-option-value">${included ? 'Added' : 'Add'}</span>
     </button>`;
   }).join('');
-  relayProfileView(id, 'Add to list', `
-    <p>Lists appear as filters in your desktop Chats view.</p>
+  showDialog('Add to list', `
+    <p>Choose a list or create a new filter for Chats.</p>
     ${listRows ? `<div class="contact-choice-list" aria-label="Your chat lists">${listRows}</div>` : ''}
     <form id="new-chat-list-form" class="auth-form">
       <label class="field-label" for="chat-list-name">New list name</label>
       <input class="text-field" id="chat-list-name" name="listName" maxlength="30" autocomplete="off" required>
       <p class="form-feedback" role="alert"></p>
-      <button type="submit" class="primary-button">Create list and add chat</button>
-    </form>
-  `, 'desktop-chat-more');
+      <button type="submit" class="primary-button">Create list and add ${ids.length === 1 ? 'chat' : 'chats'}</button>
+    </form>`);
+  dialog.querySelector('#new-chat-list-form').dataset.targets = JSON.stringify(ids);
 }
 
-function updateConversationLists(id, list) {
-  saveDemo();
-  relayContactListChanged();
-  showConversationLists(id);
-  const choice = dialog.querySelector(`[data-value="${id}:${list.id}"]`);
-  choice?.focus({preventScroll: true});
-  relayProfileFeedback(list.chats.includes(id) ? `Added to ${list.name}.` : `Removed from ${list.name}.`);
+function listTargets(form) {
+  return JSON.parse(form.dataset.targets).filter(id => state.chats[id]);
 }
 
 function showConversationShortcut(id) {
@@ -129,26 +126,27 @@ Object.assign(actions, {
   'desktop-chat-clear': id => relayProfileConfirm(id, 'Clear chat', 'Remove all messages from this demo conversation?', 'confirm-clear', 'desktop-chat-more'),
   'desktop-chat-shortcut': showConversationShortcut,
   'desktop-chat-lists': showConversationLists,
-  'desktop-toggle-list': value => {
-    const [id, listId] = value.split(':');
+  'toggle-chat-list': listId => {
+    const ids = listTargets(dialog.querySelector('#new-chat-list-form'));
     const list = state.chatLists.find(item => item.id === listId);
-    if (!list || !state.chats[id]) return;
-    list.chats = list.chats.includes(id) ? list.chats.filter(chat => chat !== id) : [...list.chats, id];
-    updateConversationLists(id, list);
+    if (!list || !ids.length) return;
+    const remove = ids.every(id => list.chats.includes(id));
+    list.chats = remove ? list.chats.filter(id => !ids.includes(id)) : [...new Set([...list.chats, ...ids])];
+    finishAction((remove ? 'Removed from ' : 'Added to ') + list.name);
   }
 });
 
 formActions['new-chat-list-form'] = form => {
-  const id = dialog.dataset.chatSubview;
+  const chats = listTargets(form);
   const name = new FormData(form).get('listName').trim();
-  if (!state.chats[id]) return;
-  if (!name || state.chatLists.some(list => list.name.toLowerCase() === name.toLowerCase())) {
+  if (!chats.length) return;
+  const taken = ['All','Unread','Businesses','Favourites','Groups','Archived', ...state.chatLists.map(list => list.name)];
+  if (!name || taken.some(item => item.toLowerCase() === name.toLowerCase())) {
     form.querySelector('.form-feedback').textContent = name ? 'A list with this name already exists.' : 'Enter a name for your list.';
     return;
   }
-  const list = {id: 'list-' + relayId(), name, chats: [id]};
-  state.chatLists.push(list);
-  updateConversationLists(id, list);
+  state.chatLists.push({id: 'list-' + relayId(), name, chats});
+  finishAction('Added to ' + name);
 };
 
 dialog.addEventListener('input', event => {

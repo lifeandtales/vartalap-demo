@@ -40,7 +40,9 @@ function relayComposerCanSend(target) {
 
 function relayComposerSend(target, text, media) {
   if (!relayComposerCanSend(target)) return false;
-  if (!appendChatMessage(target.chat, text, {media})) return false;
+  if (state.chats[target.chat].liveTopic) {
+    if (!relayPhoneRegistration || !relayQueueLiveMessage(target.chat, text, media)) return false;
+  } else if (!appendChatMessage(target.chat, text, {media})) return false;
   // An asynchronous picker can finish after the conversation view has changed.
   if (state.tab === 'chats' && state.chat === target.chat) render();
   else {
@@ -132,9 +134,10 @@ async function relayStoreChatFile(target, file, kind, name) {
   if (!relayComposerCanSend(target)) throw Error('This conversation is unavailable.');
   if (!file.size) throw Error('This file is empty.');
   if (file.size > relayComposerLimit) throw Error('Choose a file under 25 MB.');
-  const key = `${target.account}/${kind}/${relayId()}`;
   const mimeType = file.type || {image: 'image/jpeg', video: 'video/mp4', audio: 'audio/mpeg'}[kind] || 'application/octet-stream';
-  const media = {kind, key, mimeType};
+  const media = relayMediaDescriptor({kind, mimeType, size: file.size});
+  const key = media.key = `${target.account}/${media.kind}/${relayId()}`;
+  if (media.mimeType !== file.type) file = file.slice(0, file.size, media.mimeType);
   try {
     await relayWriteChatMedia(key, file);
     if (!relayComposerSend(target, name, media)) throw Error('This conversation is unavailable.');
@@ -265,7 +268,7 @@ async function relaySendSelectedFile(target, file, source) {
     file.type ? 'file' : {photo: 'image', video: 'video', audio: 'audio'}[source] || 'file';
   try {
     await relayStoreChatFile(target, file, kind, file.name || 'Attachment');
-    announce('Attachment sent');
+    announce('Attachment added');
   } catch (error) {
     announce(relayComposerFileError(error));
   }
@@ -453,7 +456,7 @@ Object.assign(actions, {
         relayCloseVoice(recording);
         dialog.close();
       }
-      announce('Voice note sent');
+      announce('Voice note added');
     } catch (error) {
       recording.saving = false;
       send.disabled = false;
