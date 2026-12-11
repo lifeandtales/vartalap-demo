@@ -16,6 +16,8 @@ const paths = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   send: '<path d="m4 4 17 8-17 8 3-8zM7 12h14"/>',
   check: '<path d="m4 13 4 4 8-9m-4 9 8-9"/>',
+  queued: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+  expired: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4v.1"/>',
   tick: '<path d="m5 12 4 4L19 6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   pin: '<path d="m14 3 7 7-4 1-4 4v4l-8-8h4l4-4zM4 20l4-4"/>',
@@ -175,7 +177,7 @@ function restoreDemo(saved = {}, resetNavigation = true) {
   if (state.filter.startsWith('list-') && !state.chatLists.some(list => list.id === state.filter)) state.filter = 'all';
   const activeChat = state.chats[state.chat];
   if (state.chat && (!activeChat || Boolean(activeChat.archived) !== (state.filter === 'archived'))) {
-    state.chat = visibleChats()[0]?.[0] || null;
+    state.chat = relayPhoneRegistration ? null : visibleChats()[0]?.[0] || null;
     if (state.tab === 'chats') state.mobileDetail = false;
   }
   if (state.story && !state.stories.some(story => story.id === state.story)) {
@@ -523,7 +525,7 @@ function settingDetail() {
     body = relayDeviceSettings();
   } else if (state.setting === 'help') {
     body = `<details class="help-item"><summary>How do I select a chat?</summary><p>Press and hold a chat, right-click it, or choose its selection button.</p></details>
-      <details class="help-item"><summary>About वार्तालाप</summary><p>${relayPhoneRegistration ? 'Messages are stored on this device. Keep both apps open for delivery.' : 'वार्तालाप is a messaging UI preview.'}</p></details>`;
+      <details class="help-item"><summary>About वार्तालाप</summary><p>${relayPhoneRegistration ? 'Chats stay on your device. Encrypted messages wait up to seven days for delivery. A clock means queued, one tick means sent, two mean delivered and blue ticks mean read.' : 'वार्तालाप is a messaging UI preview.'}</p></details>`;
   } else {
     body = item.fields.map(([label, description]) => `<label class="setting-option"><span><strong>${label}</strong><small>${description}</small></span><input class="switch" type="checkbox" role="switch" data-preference="${label}" ${state.preferences[label] ? 'checked' : ''}></label>`).join('');
     if (state.setting === 'privacy') {
@@ -560,6 +562,7 @@ function renderDetail(scrollToEnd = true) {
   }
   if (wasTyping && composer?.form.dataset.composerChat === chat) composer.focus({preventScroll: true});
   relayLoadChatMedia(detail);
+  if (relayPhoneRegistration) relayObserveReadMessages();
 }
 
 function render({keepScroll = true, scrollToEnd = true} = {}) {
@@ -624,6 +627,7 @@ function openTab(tab) {
 function openChat(id) {
   state.tab = 'chats';
   state.chat = id;
+  if (relayPhoneRegistration) relayOpenedRoom = id;
   state.mobileDetail = true;
   state.chats[id] ||= {messages: []};
   state.chats[id].unread = 0;

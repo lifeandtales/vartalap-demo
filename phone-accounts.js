@@ -102,7 +102,6 @@ function relayPacketParams(route, sender, recipient, event, iv) {
 }
 
 function relaySubscribePhoneRoom(connection, key, room) {
-  const me = relayLiveAccountUuid(connection.session.accountId);
   const channel = connection.client.channel(room.route, {config: {private: true, broadcast: {ack: true, self: false}}});
   const peers = new Map();
   for (const peer of room.peers) {
@@ -111,18 +110,8 @@ function relaySubscribePhoneRoom(connection, key, room) {
     peers.set(peer.id, {outbound});
   }
   connection.channels.set(key, peers);
-  channel.on('broadcast', {event: 'packet'}, async ({payload}) => {
-    if (payload?.to !== me || !peers.has(payload.from) || !['chat-text', 'chat-receipt'].includes(payload.kind) ||
-        typeof payload.data !== 'string' || payload.data.length > 20000 || typeof payload.iv !== 'string' || payload.iv.length !== 16) return;
-    try {
-      const decode = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
-      const params = relayPacketParams(room.route, payload.from, me, payload.kind, decode(payload.iv));
-      const secret = await peers.get(payload.from).outbound.key;
-      const plaintext = await crypto.subtle.decrypt(params, secret, decode(payload.data));
-      relayAcceptLiveEvent(connection, key, payload.from, payload.kind, JSON.parse(new TextDecoder().decode(plaintext)));
-    } catch {
-      // Ignore malformed packets or packets from a different room or peer.
-    }
+  channel.on('broadcast', {event: 'packet'}, ({payload}) => {
+    relayReceivePhonePacket(connection, key, payload).catch(() => {});
   });
   channel.subscribe(status => {
     if (!relayIsLiveConnection(connection)) return;
@@ -132,18 +121,212 @@ function relaySubscribePhoneRoom(connection, key, room) {
   });
 }
 
-async function relaySendPhonePacket(connection, route, to, kind, body) {
+function relayDeliveryRequest(operation, args) {
+  return relaySupabaseRequest('/rest/v1/rpc/vartalap_phone_delivery', {
+    method: 'POST', body: {operation, account_key: relayIdentity.secret, args}
+  });
+}
+
+async function relayReceivePhonePacket(connection, key, packet) {
+  const me = relayLiveAccountUuid(connection.session.accountId);
+  const peer = packet?.from;
+  const route = connection.channels.get(key)?.get(peer)?.outbound;
+  if (!route || packet.to !== me || !['chat-text', 'chat-receipt'].includes(packet.kind) ||
+      typeof packet.data !== 'string' || packet.data.length > 20000 ||
+      typeof packet.iv !== 'string' || packet.iv.length !== 16) return;
+  const decode = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
+  const params = relayPacketParams(route.route, peer, me, packet.kind, decode(packet.iv));
+  const plaintext = await crypto.subtle.decrypt(params, await route.key, decode(packet.data));
+  const body = JSON.parse(new TextDecoder().decode(plaintext));
+  const id = relayCanonicalLiveId(body?.id);
+  if (!id || (packet.id && packet.id !== id) || !relayIsLiveConnection(connection)) return;
+  const args = {room: key.slice(5), peer, id};
+  if (packet.kind === 'chat-receipt') {
+    // Older clients only send a live receipt. Retire that envelope here too.
+    relayAcceptLiveEvent(connection, key, peer, packet.kind, body);
+    await relayDeliveryRequest('settle', args);
+    return;
+  }
+  // A failed local write must leave the envelope available for another attempt.
+  if (!relayAcceptLiveEvent(connection, key, peer, packet.kind, body)) return;
+  const acknowledgement = await relayDeliveryRequest('ack', args);
+  if (!relayIsLiveConnection(connection)) return;
+  if (acknowledgement.status === 'delivered') {
+    const message = state.chats[key].messages.find(item => item.liveId === id && item.liveSender === peer);
+    if (message && !message.readUntil) {
+      message.readUntil = Date.now() + 7 * 86400000;
+      saveDemo(true);
+    }
+  }
+  relayTransmitLive(connection, key, peer, 'chat-receipt', {id});
+  relayFlushReadReceipts(connection);
+}
+
+async function relaySendPhonePacket(connection, key, route, to, kind, body) {
   const from = relayLiveAccountUuid(connection.session.accountId);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const params = relayPacketParams(route.route, from, to, kind, iv);
   const bytes = new TextEncoder().encode(JSON.stringify(body));
   const sealed = await crypto.subtle.encrypt(params, await route.key, bytes);
-  if (!relayIsLiveConnection(connection) || route.status !== 'SUBSCRIBED') return;
+  if (!relayIsLiveConnection(connection)) return;
   const encode = data => btoa(String.fromCharCode(...new Uint8Array(data)));
-  await route.channel.send({type: 'broadcast', event: 'packet', payload: {
-    from, to, kind, iv: encode(iv), data: encode(sealed)
-  }});
+  const payload = {from, to, kind, iv: encode(iv), data: encode(sealed)};
+  if (kind === 'chat-text') {
+    const message = state.chats[key]?.messages.find(item => item.sent && item.liveId === body.id);
+    if (!message?.delivery.waiting.includes(to)) return;
+    message.delivery.deadline ||= Math.min(message.expiresAt || Infinity, Date.now() + 7 * 86400000);
+    const response = await relayDeliveryRequest('put', {
+      room: key.slice(5), peer: to, id: body.id, iv: payload.iv, data: payload.data,
+      until: message.delivery.deadline
+    });
+    if (!relayIsLiveConnection(connection)) return;
+    if (response.status === 'delivered') {
+      relayAcceptLiveEvent(connection, key, to, 'chat-receipt', body);
+      return;
+    }
+    if (response.status !== 'sent') {
+      if (response.status === 'full') announce('Delivery queue full. Your messages are waiting on this device.');
+      return;
+    }
+    const submitted = message.delivery.submitted ||= [];
+    if (!submitted.includes(to)) submitted.push(to);
+    connection.retry.delete(body.id + ':' + to);
+    saveDemo(true);
+    relayRefreshLiveView(key);
+  }
+  if (route.status === 'SUBSCRIBED') {
+    // Once stored, a missed live broadcast is recovered by polling the inbox.
+    await route.channel.send({type: 'broadcast', event: 'packet', payload}).catch(() => {});
+  }
 }
+
+// Only messages visible inside a deliberately opened chat qualify as read.
+let relayOpenedRoom = null;
+let relayReadObserver;
+function relayObserveReadMessages() {
+  relayReadObserver?.disconnect();
+  const key = state.chat;
+  const scroll = detail.querySelector('.message-scroll');
+  if (!scroll || key !== relayOpenedRoom || !state.preferences['Read receipts'] ||
+      (isPhoneLayout() && !state.mobileDetail) || document.hidden || !document.hasFocus()) return;
+  relayReadObserver = new IntersectionObserver(entries => {
+    if (document.hidden || !document.hasFocus() || dialog.open || state.tab !== 'chats' ||
+        state.chat !== key || !scroll.isConnected || !state.preferences['Read receipts']) return;
+    let changed = false;
+    for (const entry of entries) {
+      if (!entry.isIntersecting || !entry.intersectionRect.height) continue;
+      const message = state.chats[key]?.messages[Number(entry.target.dataset.message)];
+      if (!message?.liveSender || message.readPending || message.readSent) continue;
+      message.readPending = true;
+      changed = true;
+    }
+    if (changed) {
+      saveDemo(true);
+      relayFlushReadReceipts(relayLiveConnection);
+    }
+  }, {root: scroll});
+  for (const row of scroll.querySelectorAll('.message:not(.sent)')) relayReadObserver.observe(row);
+}
+
+async function relayFlushReadReceipts(connection) {
+  if (!relayIsLiveConnection(connection) || connection.reading || !state.preferences['Read receipts']) return;
+  connection.reading = true;
+  try {
+    const pending = new Map();
+    for (const chat of Object.values(state.chats)) {
+      for (const message of chat.messages) {
+        if (!message.readPending || !message.liveSender || !(message.readUntil > Date.now())) continue;
+        if (!pending.has(message.liveSender)) pending.set(message.liveSender, []);
+        pending.get(message.liveSender).push(message);
+      }
+    }
+    for (const [peer, messages] of pending) {
+      for (let start = 0; start < messages.length; start += 400) {
+        const batch = messages.slice(start, start + 400);
+        const result = await relayDeliveryRequest('read', {peer, ids: batch.map(item => item.liveId)});
+        if (!relayIsLiveConnection(connection)) return;
+        const read = new Set(result.read);
+        for (const message of batch) {
+          if (!read.has(message.liveId)) continue;
+          delete message.readPending;
+          message.readSent = true;
+        }
+        if (read.size) saveDemo(true);
+      }
+    }
+  } catch {
+    // The local read marker survives reconnects and failed acknowledgements.
+  } finally {
+    connection.reading = false;
+  }
+}
+
+async function relayPollPhoneMail(connection) {
+  const waiting = new Map();
+  for (const [key, chat] of Object.entries(state.chats)) {
+    for (const message of chat.messages) {
+      if (message.sent && message.delivery && message.delivery.read?.length !== message.delivery.total &&
+          (!message.delivery.deadline || message.delivery.deadline + 7 * 86400000 > Date.now())) {
+        waiting.set(message.liveId, {key, message});
+      }
+    }
+  }
+  const ids = [...waiting.keys()];
+  const start = connection.receiptOffset < ids.length ? connection.receiptOffset : 0;
+  const result = await relayDeliveryRequest('poll', {ids: ids.slice(start, start + 400), after: connection.after || 0});
+  if (!relayIsLiveConnection(connection)) return;
+  connection.receiptOffset = start + 400;
+  connection.after = result.inbox.length === 50 ? result.inbox.at(-1).seq : 0;
+  const changed = new Set();
+  for (const receipt of result.receipts) {
+    const entry = waiting.get(receipt.id);
+    if (!entry || !state.chats[entry.key]?.liveMembers?.includes(receipt.peer)) continue;
+    const delivery = entry.message.delivery;
+    if (delivery.waiting.includes(receipt.peer)) {
+      delivery.waiting = delivery.waiting.filter(peer => peer !== receipt.peer);
+      connection.retry.delete(receipt.id + ':' + receipt.peer);
+      changed.add(entry.key);
+    }
+    if (receipt.read && !delivery.read?.includes(receipt.peer)) {
+      (delivery.read ||= []).push(receipt.peer);
+      changed.add(entry.key);
+    }
+  }
+  if (changed.size) {
+    saveDemo(true);
+    if (changed.has(state.chat)) relayRefreshLiveView(state.chat);
+  }
+  const me = relayLiveAccountUuid(connection.session.accountId);
+  for (const packet of result.inbox) {
+    if (!relayIsLiveConnection(connection)) return;
+    const key = 'live-' + packet.room;
+    try {
+      await relayReceivePhonePacket(connection, key, {...packet, to: me, kind: 'chat-text'});
+    } catch {
+      // A malformed envelope cannot prevent other senders from delivering.
+    }
+  }
+  relayFlushReadReceipts(connection);
+}
+
+window.addEventListener('focus', () => {
+  if (relayPhoneRegistration) relayObserveReadMessages();
+});
+document.addEventListener('visibilitychange', () => {
+  if (relayPhoneRegistration && !document.hidden) relayObserveReadMessages();
+});
+dialog.addEventListener('close', () => {
+  if (relayPhoneRegistration) relayObserveReadMessages();
+});
+window.addEventListener('offline', () => {
+  if (relayPhoneRegistration) relayUpdateLiveStatus();
+});
+window.addEventListener('online', () => {
+  if (relayPhoneRegistration && relayLiveConnection) {
+    relayLiveConnection.retry.clear();
+    relaySyncLiveChats();
+  }
+});
 
 async function relaySyncPhoneRooms(connection) {
   const {rooms} = await relayPhoneRequest('sync');
@@ -160,6 +343,7 @@ async function relaySyncPhoneRooms(connection) {
   }
   relayUpdateLiveStatus();
   relayFlushLiveQueue(connection);
+  await relayPollPhoneMail(connection);
 }
 
 function relayPhoneChatForm(group) {

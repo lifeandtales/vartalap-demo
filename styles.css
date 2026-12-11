@@ -132,6 +132,7 @@ dialog::backdrop { background: #1a244c67; }
 .dialog-header h2 { font-size: 20px; letter-spacing: -.035em; }
 .dialog-body { display: grid; gap: 12px; }
 .dialog-body .list-row { min-height: 56px; padding-block: 6px; }
+.phone-contact-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .dialog-body p { color: var(--muted); font-size: 14px; line-height: 1.5; }
 .toast { position: fixed; z-index: 5; bottom: 24px; left: 50%; translate: -50%; width: max-content; max-width: calc(100% - 30px); background: #192440; color: white; padding: 10px 16px; border-radius: 9px; font-size: 13px; pointer-events: none; }
 :where([data-layout="desktop"]) .frame:has(.detail .composer) ~ .toast { bottom: 146px; }
@@ -854,6 +855,12 @@ dialog::backdrop { background: #1a244c67; }
   font-size: 16px;
 }
 
+.live-delivery-status { display: inline-flex; align-items: center; color: #111; }
+.message time .live-delivery-status .icon { width: 17px; height: 17px; color: inherit; stroke-width: 2.2; }
+.live-delivery-status[data-status="Read"] { color: #006bde; }
+.live-delivery-status[data-status="Queued"] { color: #536083; }
+.live-delivery-status[data-status="Expired"] { color: #a02525; }
+.message time .live-delivery-status[data-status="Queued"] .icon { width: 12px; height: 12px; }
 .live-composer { border-top: 1px solid var(--line); background: var(--paper); }
 .live-composer .composer { border-top: 0; }
 .live-chat-status { margin: 8px 16px 0; color: var(--muted); font-size: 12px; }

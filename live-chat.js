@@ -120,14 +120,16 @@ function relayAcceptLiveEvent(connection, key, peer, event, payload) {
     relayRefreshLiveView(key, true);
   }
   // A replay gets another receipt even when the original receipt was lost.
-  relayTransmitLive(connection, key, peer, 'chat-receipt', {id});
+  if (!relayPhoneRegistration) relayTransmitLive(connection, key, peer, 'chat-receipt', {id});
+  return true;
 }
 
 function relayTransmitLive(connection, key, peer, event, payload) {
   const route = connection.channels.get(key)?.get(peer)?.outbound;
-  if (!relayIsLiveConnection(connection) || route?.status !== 'SUBSCRIBED') return false;
+  if (!relayIsLiveConnection(connection) || !route) return false;
+  if (route.status !== 'SUBSCRIBED' && !(relayPhoneRegistration && event === 'chat-text')) return false;
   if (relayPhoneRegistration) {
-    relaySendPhonePacket(connection, route, peer, event, payload).catch(() => {
+    relaySendPhonePacket(connection, key, route, peer, event, payload).catch(() => {
       if (relayIsLiveConnection(connection)) announce('Message could not be sent. Retrying…');
     });
   } else {
@@ -181,7 +183,9 @@ function relayFlushLiveQueue(connection = relayLiveConnection) {
     if (!chat.liveTopic || state.blocked.includes(key)) continue;
     for (const message of chat.messages) {
       if (!message.sent || !message.delivery || (message.expiresAt && message.expiresAt <= now)) continue;
+      if (relayPhoneRegistration && message.delivery.deadline <= now) continue;
       for (const peer of message.delivery.waiting) {
+        if (relayPhoneRegistration && message.delivery.submitted?.includes(peer)) continue;
         if (!chat.liveMembers?.includes(peer)) continue;
         const attemptId = message.liveId + ':' + peer;
         const retry = connection.retry.get(attemptId);
@@ -250,8 +254,10 @@ function relayLiveStatus(id) {
   const peers = state.chats[id]?.liveMembers;
   if (connection?.ready && !peers?.length) return 'Private chat unavailable';
   const pairs = [...(connection?.channels.get(id)?.values() || [])];
+  if (relayPhoneRegistration && !navigator.onLine) return 'Offline · Waiting for connection';
   if (pairs.some(pair => pair.outbound.status === 'SUBSCRIBED')) return relayPhoneRegistration
-    ? 'Unverified number · Both users must be online' : 'Private chat · Messages retry from this device';
+    ? 'Unverified number · Encrypted messages' : 'Private chat · Messages retry from this device';
+  if (relayPhoneRegistration && connection?.ready && navigator.onLine) return 'Encrypted messages';
   if (pairs.some(pair => ['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(pair.outbound.status))) return 'Reconnecting · Messages queued';
   return 'Connecting to private chat…';
 }
@@ -269,6 +275,15 @@ function relayLiveDeliveryLabel(message) {
   if (!message.sent || !message.delivery) return '';
   const {waiting, total} = message.delivery;
   const delivered = total - waiting.length;
+  if (relayPhoneRegistration) {
+    const read = message.delivery.read?.length === total;
+    const sent = waiting.every(peer => message.delivery.submitted?.includes(peer));
+    const expired = waiting.length && message.delivery.deadline <= Date.now();
+    const status = read ? 'Read' : !waiting.length ? 'Delivered' : expired ? 'Expired' : sent ? 'Sent' : 'Queued';
+    const glyph = read || !waiting.length ? 'check' : expired ? 'expired' : sent ? 'tick' : 'queued';
+    const label = delivered && waiting.length ? `${status} · Delivered ${delivered}/${total}` : status;
+    return `<span class="live-delivery-status" data-status="${status}" role="img" title="${label}" aria-label="${label}">${icon(glyph)}</span>`;
+  }
   const label = !waiting.length ? 'Delivered' : delivered ? `Delivered ${delivered}/${total}` : 'Queued';
   return `<span class="live-delivery-status">${label}</span>`;
 }
@@ -294,7 +309,12 @@ function relaySendLiveText(field) {
     return;
   }
   const waiting = [...chat.liveMembers];
-  if (!appendChatMessage(key, text, {liveId: crypto.randomUUID(), delivery: {waiting, total: waiting.length}}, {durable: true})) {
+  const delivery = {waiting, total: waiting.length};
+  if (relayPhoneRegistration) {
+    const lifetime = relayDisappearingOptions[chat.disappearing] || 7 * 86400000;
+    delivery.deadline = Date.now() + Math.min(lifetime, 7 * 86400000);
+  }
+  if (!appendChatMessage(key, text, {liveId: crypto.randomUUID(), delivery}, {durable: true})) {
     announce('This device could not save the message. Your draft is still here.');
     return;
   }
