@@ -25,7 +25,10 @@ function relayMediaDescriptor(media) {
       !/^image\/(jpeg|png|gif|webp|avif|bmp)$/i.test(type))) {
     return {kind:'file', size, mimeType:'application/octet-stream'};
   }
-  return {kind, size, mimeType: type};
+  const album = typeof media.album?.id === 'string' && /^[a-f0-9]{32}$/.test(media.album.id) &&
+    Number.isSafeInteger(media.album.position) && media.album.position >= 0 &&
+    (kind === 'image' || kind === 'video') ? {id: media.album.id, position: media.album.position} : null;
+  return {kind, size, mimeType: type, ...(album ? {album} : {})};
 }
 
 function relayPartBase64(bytes) {

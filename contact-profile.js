@@ -42,6 +42,8 @@ function relayScheduleExpiry() {
   }
   for (const story of state.stories) if (story.expiresAt) next = Math.min(next, story.expiresAt);
   for (const chat of Object.values(state.chats)) {
+    const deadline = chat.sharedTimer?.localDeadline;
+    if (deadline > now) next = Math.min(next, deadline);
     const live = chat.messages.filter(message => !message.expiresAt || message.expiresAt > now);
     if (live.length !== chat.messages.length) {
       expired.push(...chat.messages.filter(message => message.expiresAt && message.expiresAt <= now));
@@ -58,6 +60,11 @@ function relayScheduleExpiry() {
   if (Number.isFinite(next)) {
     expiryTimer = setTimeout(() => {
       if (!relayActiveAccount()) return;
+      if (Object.keys(state.chats).some(id => relayChatExpiryPending(id))) {
+        if (dialog.open && ((state.tab === 'chats' && relayChatExpiryPending(state.chat)) ||
+            relayChatExpiryPending(dialog.dataset.chatSubview))) dialog.close();
+        relaySyncLiveChats();
+      }
       render({scrollToEnd: false});
       if (dialog.open && dialog.querySelector('.contact-item-list:not(#conversation-search-results)')) {
         const category = dialog.querySelector('.profile-categories');
@@ -116,7 +123,7 @@ function relayShowContactProfile(id, back = false) {
         ${contactToggle('Mute chat', 'mute', id, 'muted', chat.muted)}
         ${contactToggle('Mute status notifications', 'bell', id, 'statusMuted', chat.statusMuted)}
         ${contactRow('Chat theme', 'palette', 'profile-theme', id, relayChatThemes[relayChatTheme(chat)])}
-        ${contactRow('Disappearing messages', 'timer', 'profile-disappearing', id, relayDisappearingLabels[chat.disappearing] || 'Off')}
+        ${contactRow('Disappearing messages', 'timer', 'profile-disappearing', id, relayDisappearingLabels[relayChatTimerOption(id)])}
         ${contactRow('Advanced chat privacy', 'shield', 'profile-advanced', id)}
         ${contactRow('Encryption', 'lock', 'profile-encryption', id)}
         ${contactRow('Contact details', 'person', 'profile-details', id)}
@@ -240,7 +247,7 @@ function relayProfileOptions(id, kind, back) {
   const theme = kind === 'theme';
   const chat = state.chats[id] || {};
   const options = theme ? relayChatThemes : relayDisappearingLabels;
-  const selected = theme ? relayChatTheme(chat) : chat.disappearing || 'off';
+  const selected = theme ? relayChatTheme(chat) : relayChatTimerOption(id);
   relayProfileView(id, theme ? 'Chat theme' : 'Disappearing messages', `
     <p>${theme ? 'Choose a color for this conversation on desktop.' : 'This timer applies to new messages in this demo chat. Existing messages keep their original setting.'}</p>
     <div class="contact-choice-list" role="group" aria-label="${theme ? 'Chat theme options' : 'Message expiration options'}">
@@ -254,6 +261,10 @@ function relayProfileOptions(id, kind, back) {
 function relayApplyContactOption(value, key, options) {
   const [id, option] = value.split(':');
   if (!people[id] || !Object.hasOwn(options, option)) return;
+  if (key === 'disappearing' && relayUsesSharedTimer(state.chats[id])) {
+    if (option !== relayChatTimerOption(id)) relayConfirmSharedChatTimer(id, option);
+    return;
+  }
   contactChat(id)[key] = option;
   saveDemo();
   if (key === 'theme' && state.tab === 'chats' && state.chat === id) {

@@ -197,7 +197,7 @@ function relayFlushLiveQueue(connection = relayLiveConnection) {
   }
   let budget = 12;
   for (const [key, chat] of Object.entries(state.chats)) {
-    if (!chat.liveTopic || state.blocked.includes(key)) continue;
+    if (!chat.liveTopic || state.blocked.includes(key) || relayChatExpiryPending(key)) continue;
     for (const message of chat.messages) {
       if (!message.sent || !message.delivery || (message.expiresAt && message.expiresAt <= now)) continue;
       if (relayPhoneRegistration && message.delivery.deadline <= now) continue;
@@ -344,14 +344,19 @@ function relayLiveComposer(id) {
 
 function relaySendLiveText(field) {
   if (!relayQueueLiveMessage(state.chat, field.value.trim())) return;
+  stageSentMessage(state.chat, field.form);
   field.value = '';
   render();
   detail.querySelector('#message')?.focus();
 }
 
 function relayQueueLiveMessage(key, text, media) {
+  return relayQueueLiveMessages(key, [{text, media}]);
+}
+
+function relayQueueLiveMessages(key, messages) {
   const chat = state.chats[key];
-  if (!text || text.length > 2000 || state.blocked.includes(key) || chatIsLocked(key)) return false;
+  if (messages.some(({text}) => !text || text.length > 2000) || state.blocked.includes(key) || chatIsLocked(key)) return false;
   if (!chat?.liveMembers?.length) {
     announce('This conversation has no verified recipient on this device.');
     return;
@@ -359,10 +364,12 @@ function relayQueueLiveMessage(key, text, media) {
   const waiting = [...chat.liveMembers];
   const delivery = {waiting, total: waiting.length};
   if (relayPhoneRegistration) {
-    const lifetime = relayDisappearingOptions[chat.disappearing] || 7 * 86400000;
+    const lifetime = relayUsesSharedTimer(chat) ? 7 * 86400000 : relayDisappearingOptions[chat.disappearing] || 7 * 86400000;
     delivery.deadline = Date.now() + Math.min(lifetime, 7 * 86400000);
   }
-  if (!appendChatMessage(key, text, {liveId: crypto.randomUUID(), delivery, media}, {durable: true})) {
+  const pending = messages.map(message => ({...message, liveId: crypto.randomUUID(),
+    delivery: {...delivery, waiting: [...delivery.waiting]}}));
+  if (!appendChatMessages(key, pending, {durable: true})) {
     announce('This device could not save the message. Your draft is still here.');
     return;
   }

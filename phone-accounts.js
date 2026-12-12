@@ -188,7 +188,7 @@ async function relayReceivePhonePacket(connection, key, packet) {
   if (!id || (packet.id && packet.id !== id) || !relayIsLiveConnection(connection)) return;
   if (packet.kind === 'chat-activity') return receiveChatActivity(connection, key, peer, body);
   if (packet.kind === 'call-signal') return receiveCallSignal(key, peer, body);
-  if (packet.kind === 'chat-text' && state.blocked.includes(key)) return;
+  if (packet.kind === 'chat-text' && (state.blocked.includes(key) || relayChatExpiryPending(key))) return;
   const args = {room: key.slice(5), peer, id};
   if (packet.kind === 'chat-receipt') {
     // Older clients only send a live receipt. Retire that envelope here too.
@@ -217,7 +217,7 @@ async function relayReceivePhonePacket(connection, key, packet) {
     const pending = connection.pendingAttachments ||= new Map();
     const token = peer + ':' + id;
     const previous = pending.get(token);
-    pending.set(token, {key, peer, me, route, body, args, expires});
+    pending.set(token, {key, peer, me, route, body, args, expires, album:media.album, size:media.size});
     if (!previous) relayRefreshLiveView(key, true);
     return;
   }
@@ -237,14 +237,39 @@ function relayClearPendingAttachments(key) {
   for (const [token, file] of pending) if (file.key === key) pending.delete(token);
 }
 
+function relayPendingFileGroups(connection, key) {
+  const pending = connection?.pendingAttachments;
+  const groups = new Map();
+  if (!pending) return groups;
+  const now = Date.now();
+  for (const [token, file] of pending) {
+    if (file.expires <= now) pending.delete(token);
+    else if (file.key === key) {
+      const group = file.album ? file.peer + ':' + file.album.id : token;
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push([token,file]);
+    }
+  }
+  return groups;
+}
+
 function relayPendingFileRows(key) {
   if (!relayPhoneRegistration || state.blocked.includes(key)) return '';
-  const pending = relayLiveConnection?.pendingAttachments;
-  if (!pending) return '';
-  for (const [token, file] of pending) if (file.expires <= Date.now()) pending.delete(token);
-  return [...pending].filter(([,file]) => file.key === key).map(([token,file]) =>
-    `<article class="message"><p>${escapeHtml(relayChatPreviewText({media:file.body.media,text:'Attachment'}))}</p><button type="button" class="text-button" data-action="download-pending-file" data-value="${token}">Download attachment</button></article>`
-  ).join('');
+  const connection = relayLiveConnection;
+  return [...relayPendingFileGroups(connection,key)].map(([group, entries]) => {
+    const [token,file] = entries[0];
+    const busy = connection.pendingDownloads?.has(group);
+    const label = file.album && entries.length > 1 ? `${entries.length} media items` : relayChatPreviewText({media:file.body.media,text:'Attachment'});
+    const size = relayMediaSizeLabel(entries.reduce((bytes, [,item]) => bytes + item.size, 0));
+    const sizeId = 'download-size-' + escapeHtml(token);
+    return `<article class="message pending-media"><p>${escapeHtml(label)}</p>
+      <div class="pending-media-controls">
+        <button type="button" class="text-button" data-action="download-pending-file" data-value="${escapeHtml(token)}"
+          ${size ? `aria-describedby="${sizeId}"` : ''} ${busy ? 'disabled' : ''}>${busy ? 'Downloading…' : file.album ? 'Download album' : 'Download attachment'}</button>
+        ${size ? `<span class="media-size" id="${sizeId}">${size}</span>` : ''}
+      </div>
+    </article>`;
+  }).join('');
 }
 
 actions['download-pending-file'] = async token => {
@@ -252,10 +277,24 @@ actions['download-pending-file'] = async token => {
   const file = connection?.pendingAttachments?.get(token);
   if (!file || file.key !== state.chat || !relayIsLiveConnection(connection) ||
       state.blocked.includes(file.key) || chatIsLocked(file.key) || file.expires <= Date.now()) return;
+  const group = file.album ? file.peer + ':' + file.album.id : token;
+  const entries = relayPendingFileGroups(connection,file.key).get(group);
+  const downloading = connection.pendingDownloads ||= new Set();
+  if (!entries?.length || downloading.has(group)) return;
+  downloading.add(group);
+  relayRefreshLiveView(file.key);
   try {
-    await relayStoreAndAckPhoneMessage(connection, file.key, file.peer, file.me, file.route, file.body, file.args);
-    if (connection.pendingAttachments.has(token)) announce('Attachment is unavailable or still loading. Try again shortly.');
-  } catch { announce('Could not download the attachment. Try again.'); }
+    for (const [id,item] of entries) {
+      if (!relayIsLiveConnection(connection) || state.blocked.includes(file.key) || chatIsLocked(file.key)) break;
+      if (!connection.pendingAttachments.has(id) || item.expires <= Date.now()) continue;
+      await relayStoreAndAckPhoneMessage(connection, item.key, item.peer, item.me, item.route, item.body, item.args);
+    }
+    if (entries.some(([id]) => connection.pendingAttachments.has(id))) announce('Some attachments are still available to download.');
+  } catch { announce('The download was interrupted. Try again.'); }
+  finally {
+    downloading.delete(group);
+    if (relayIsLiveConnection(connection)) relayRefreshLiveView(file.key,true);
+  }
 };
 
 async function relayStoreAndAckPhoneMessage(connection, key, peer, me, route, body, args) {
@@ -348,20 +387,25 @@ function relayObserveReadMessages() {
   relayReadObserver = new IntersectionObserver(entries => {
     if (document.hidden || !document.hasFocus() || dialog.open || state.tab !== 'chats' ||
         state.chat !== key || !scroll.isConnected || !state.preferences['Read receipts']) return;
-    let changed = false;
-    for (const entry of entries) {
-      if (!entry.isIntersecting || !entry.intersectionRect.height) continue;
-      const message = state.chats[key]?.messages[Number(entry.target.dataset.message)];
-      if (!message?.liveSender || message.readPending || message.readSent) continue;
-      message.readPending = true;
-      changed = true;
-    }
-    if (changed) {
-      saveDemo(true);
-      relayFlushReadReceipts(relayLiveConnection);
-    }
+    relayMarkVisibleMessages(entries.filter(entry => entry.isIntersecting && entry.intersectionRect.height)
+      .map(entry => state.chats[key]?.messages[Number(entry.target.dataset.message)]));
   }, {root: scroll});
   for (const row of scroll.querySelectorAll('.message:not(.sent)')) relayReadObserver.observe(row);
+}
+
+function relayMarkVisibleMessages(messages) {
+  if (!relayPhoneRegistration || document.hidden || !document.hasFocus() ||
+      !state.preferences['Read receipts']) return;
+  let changed = false;
+  for (const message of messages) {
+    if (!message?.liveSender || message.readPending || message.readSent) continue;
+    message.readPending = true;
+    changed = true;
+  }
+  if (changed) {
+    saveDemo(true);
+    relayFlushReadReceipts(relayLiveConnection);
+  }
 }
 
 async function relayFlushReadReceipts(connection) {
@@ -466,13 +510,16 @@ window.addEventListener('online', () => {
 
 async function relaySyncPhoneRooms(connection) {
   const blockRevision = connection.blockRevision;
-  const {rooms, blocked_rooms} = await relayPhoneRequest('sync');
+  const response = await relayPhoneRequest('sync', {shared_timer:true});
   if (!relayIsLiveConnection(connection)) return;
-  let changed = false;
+  const {rooms, blocked_rooms} = response;
+  let changed = relayApplySharedChatTimers(connection, response);
   for (const room of rooms) {
+    if (connection.retiredChats?.has('live-' + room.id)) continue;
     const result = relayPhoneRoom(connection, room);
     if (result.updated) changed = true;
   }
+  changed = relayApplySharedChatTimers(connection, response) || changed;
   if (blocked_rooms && !connection.changingBlock && connection.blockRevision === blockRevision) {
     const blocked = new Set(blocked_rooms.map(room => 'live-' + room));
     // Transfer blocks from earlier clients, which only stored them locally.
@@ -497,11 +544,12 @@ async function relaySyncPhoneRooms(connection) {
   connection.ready = true;
   if (changed) {
     saveDemo();
-    if (sidebar.dataset.tab === 'chats') renderSidebar();
+    render({scrollToEnd:false});
   }
   relayUpdateLiveStatus();
   relayRefreshPhonePresence(connection);
   refreshVisiblePeerPhotos();
+  relaySyncAccountSettings(connection);
   relayFlushLiveQueue(connection);
   flushChatReactions(connection);
   flushPrivateUpdates(connection);
@@ -543,7 +591,9 @@ async function relayOpenPhoneRoom(numbers, name = null, form = null, savedName =
     if (!relayIsLiveConnection(connection) || (form ? !form.isConnected || !dialog.open : state.search !== search)) return;
     if (result.error === 'not_registered') return feedback('Number not registered on वार्तालाप.');
     if (result.error === 'slow_down') return feedback('Too many searches. Try again in a minute.');
+    relayApplySharedChatTimers(connection, result);
     const {key} = relayPhoneRoom(connection, result.rooms[0]);
+    relayApplySharedChatTimers(connection, result);
     if (savedName && !people[key].group && people[key].phone === numbers[0]) {
       Object.assign(people[key], {savedName, name: savedName});
     }

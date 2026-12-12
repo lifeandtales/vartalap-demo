@@ -39,12 +39,20 @@ function relayComposerCanSend(target) {
 }
 
 function relayComposerSend(target, text, media) {
+  return relayComposerSendMessages(target, [{text, media}]);
+}
+
+function relayComposerSendMessages(target, messages) {
   if (!relayComposerCanSend(target)) return false;
+  const firstIndex = state.chats[target.chat].messages.length;
   if (state.chats[target.chat].liveTopic) {
-    if (!relayPhoneRegistration || !relayQueueLiveMessage(target.chat, text, media)) return false;
-  } else if (!appendChatMessage(target.chat, text, {media})) return false;
+    if (!relayPhoneRegistration || !relayQueueLiveMessages(target.chat, messages)) return false;
+  } else if (!appendChatMessages(target.chat, messages)) return false;
   // An asynchronous picker can finish after the conversation view has changed.
-  if (state.tab === 'chats' && state.chat === target.chat) render();
+  if (state.tab === 'chats' && state.chat === target.chat) {
+    stageSentMessage(target.chat, detail.querySelector('.composer'), state.chats[target.chat].messages[firstIndex]);
+    render();
+  }
   else {
     relayScheduleExpiry();
     if (sidebar.dataset.tab === 'chats') renderSidebar();
@@ -131,18 +139,34 @@ function relayDeleteMessageAttachments(messages) {
 }
 
 async function relayStoreChatFile(target, file, kind, name) {
-  if (!relayComposerCanSend(target)) throw Error('This conversation is unavailable.');
-  if (!file.size) throw Error('This file is empty.');
-  if (file.size > relayComposerLimit) throw Error('Choose a file under 25 MB.');
-  const mimeType = file.type || {image: 'image/jpeg', video: 'video/mp4', audio: 'audio/mpeg'}[kind] || 'application/octet-stream';
-  const media = relayMediaDescriptor({kind, mimeType, size: file.size});
-  const key = media.key = `${target.account}/${media.kind}/${relayId()}`;
-  if (media.mimeType !== file.type) file = file.slice(0, file.size, media.mimeType);
+  return relayStoreChatFiles(target, [{file, kind, name}]);
+}
+
+async function relayStoreChatFiles(target, items) {
+  const prepared = items.map(({file, kind, name}) => {
+    if (!file.size) throw Error('An attachment is empty.');
+    if (file.size > relayComposerLimit) throw Error('Choose files under 25 MB each.');
+    const mimeType = file.type || {image: 'image/jpeg', video: 'video/mp4', audio: 'audio/mpeg'}[kind] || 'application/octet-stream';
+    return {file, text: name, media: relayMediaDescriptor({kind, mimeType, size: file.size})};
+  });
+  const visuals = prepared.filter(({media}) => relayIsVisualMedia(media));
+  if (visuals.length > 1) {
+    const id = relayId();
+    visuals.forEach(({media}, position) => { media.album = {id, position}; });
+  }
+  const written = [];
   try {
-    await relayWriteChatMedia(key, file);
-    if (!relayComposerSend(target, name, media)) throw Error('This conversation is unavailable.');
+    for (const {file, media} of prepared) {
+      if (!relayComposerCanSend(target)) throw Error('This conversation is unavailable.');
+      media.key = `${target.account}/${media.kind}/${relayId()}`;
+      written.push(media.key);
+      await relayWriteChatMedia(media.key, file.slice(0, file.size, media.mimeType));
+    }
+    if (!relayComposerSendMessages(target, prepared.map(({text, media}) => ({text, media})))) {
+      throw Error('This conversation is unavailable.');
+    }
   } catch (error) {
-    await relayDeleteChatMedia(key).catch(() => {});
+    await Promise.allSettled(written.map(relayDeleteChatMedia));
     throw error;
   }
 }
@@ -151,7 +175,7 @@ function relayComposerSticker(symbol, name, label = false) {
   return `<span class="composer-sticker sticker-${name}" ${label ? `role="img" aria-label="${relayComposerStickers[name].label}"` : 'aria-hidden="true"'}>${symbol}</span>`;
 }
 
-function relayComposerMessage({media, text}) {
+function relayComposerMessage({media, text}, index, more = 0) {
   if (media.kind === 'sticker' && Object.hasOwn(relayComposerStickers, media.name)) {
     return relayComposerSticker(relayComposerStickers[media.name].symbol, media.name, true);
   }
@@ -164,6 +188,7 @@ function relayComposerMessage({media, text}) {
     return `<a class="composer-location" href="${map}">${icon('locationPin')}<span><b>${escapeHtml(text)}</b><small>${coordinates}</small></span></a>`;
   }
   if (typeof media.key !== 'string') return `<p>${escapeHtml(text)}</p>`;
+  if (relayIsVisualMedia(media) && Number.isInteger(index)) return relayVisualMediaButton({media, text}, index, more);
   return `<div class="chat-media" data-media-key="${escapeHtml(media.key)}" data-media-kind="${escapeHtml(media.kind)}" data-media-type="${escapeHtml(media.mimeType || '')}" data-media-filename="${escapeHtml(text)}">
     <span class="chat-media-preview" aria-busy="true">Loading attachment…</span>
   </div>`;
@@ -220,16 +245,17 @@ function relayLoadChatMedia(container) {
       if (tag) {
         if (tag === 'img') control.alt = label;
         else {
-          control.controls = true;
+          control.controls = !element.matches('button');
           control.preload = 'metadata';
           control.setAttribute('aria-label', label);
           if (tag === 'video') control.playsInline = true;
         }
         control.addEventListener(tag === 'img' ? 'load' : 'loadedmetadata', () => {
           preview.setAttribute('aria-busy', 'false');
+          if (element.matches('button')) relaySizeMediaPreview(element, control);
         }, {once: true});
         control.addEventListener('error', unavailable, {once: true});
-        control.src = url;
+        control.src = tag === 'video' && element.matches('button') ? url + '#t=0.01' : url;
       } else {
         control.href = url;
         control.download = name;
@@ -266,14 +292,17 @@ const relayComposerSources = {
 
 let relayPendingFile;
 let relaySavingFile = false;
-async function relaySendSelectedFile(target, file, source) {
+async function relaySendSelectedFiles(target, files, source) {
   // Camera providers and older devices sometimes omit the content type.
-  const family = file.type.split('/')[0];
-  const kind = ['image', 'video', 'audio'].includes(family) ? family :
-    file.type ? 'file' : {photo: 'image', video: 'video', audio: 'audio'}[source] || 'file';
   try {
-    await relayStoreChatFile(target, file, kind, file.name || 'Attachment');
-    announce('Attachment added');
+    const items = files.map(file => {
+      const family = file.type.split('/')[0];
+      const fallback = {photo: 'image', video: 'video', audio: 'audio'}[source];
+      const kind = ['image', 'video', 'audio'].includes(family) ? family : (file.type ? 'file' : fallback || 'file');
+      return {file, kind, name: file.name || 'Attachment'};
+    });
+    await relayStoreChatFiles(target, items);
+    announce(files.length === 1 ? 'Attachment added' : `${files.length} attachments added`);
   } catch (error) {
     announce(relayComposerFileError(error));
   }
@@ -293,6 +322,7 @@ function relayChooseChatFile(source) {
   input.type = 'file';
   input.hidden = true;
   input.accept = settings.accept;
+  input.multiple = source === 'gallery';
   if (settings.capture) input.setAttribute('capture', 'environment');
   const cleanup = () => {
     if (relayPendingFile === input) relayPendingFile = null;
@@ -300,12 +330,12 @@ function relayChooseChatFile(source) {
   };
   input.addEventListener('cancel', cleanup, {once: true});
   input.addEventListener('change', async () => {
-    const file = input.files[0];
+    const files = [...input.files];
     cleanup();
-    if (!file) return;
+    if (!files.length) return;
     relaySavingFile = true;
     try {
-      await relaySendSelectedFile(target, file, source);
+      await relaySendSelectedFiles(target, files, source);
     } finally {
       relaySavingFile = false;
       if (settings.capture) relayNativeMediaCommand('release-capture');

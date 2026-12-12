@@ -132,6 +132,7 @@ Object.assign(actions, {
     if (!list || !ids.length) return;
     const remove = ids.every(id => list.chats.includes(id));
     list.chats = remove ? list.chats.filter(id => !ids.includes(id)) : [...new Set([...list.chats, ...ids])];
+    relayQueueChatLists();
     finishAction((remove ? 'Removed from ' : 'Added to ') + list.name);
   }
 });
@@ -146,6 +147,7 @@ formActions['new-chat-list-form'] = form => {
     return;
   }
   state.chatLists.push({id: 'list-' + relayId(), name, chats});
+  relayQueueChatLists();
   finishAction('Added to ' + name);
 };
 
@@ -182,6 +184,7 @@ formActions['settings-list-form'] = form => {
     form.querySelector('.form-feedback').textContent = 'Could not save this list on this device.';
     return;
   }
+  relayQueueChatLists();
   finishAction('List saved');
 };
 
@@ -194,6 +197,7 @@ actions['settings-confirm-remove-list'] = id => {
     return announce('Could not remove this list.');
   }
   if (state.filter === id) state.filter = 'all';
+  relayQueueChatLists();
   finishAction('List removed');
 };
 

@@ -173,6 +173,7 @@ function restoreDemo(saved = {}, resetNavigation = true) {
     preferences: {...demoPreferences, ...saved.preferences},
     shortcuts: saved.shortcuts || [], blocked: saved.blocked || [], chatLists: saved.chatLists || [],
     reactionOutbox: Array.isArray(saved.reactionOutbox) ? saved.reactionOutbox : [],
+    settingsOutbox: saved.settingsOutbox || {},
     language: saved.language || 'English'
   });
   Object.assign(people, relayPhoneRegistration ? {} : demoPeople, state.groups, state.connectedPeople);
@@ -202,8 +203,8 @@ function restoreDemo(saved = {}, resetNavigation = true) {
 function saveDemo(durable = false) {
   const account = relayActiveAccount();
   if (!account) return false;
-  const {chats, stories, calls, groups, connectedPeople, phoneContacts, profile, preferences, shortcuts, blocked, chatLists, language, reactionOutbox} = state;
-  return relayStorage.saveData(account.id, {chats, stories, calls, groups, connectedPeople, phoneContacts, profile, preferences, shortcuts, blocked, chatLists, language, reactionOutbox}, durable);
+  const {chats, stories, calls, groups, connectedPeople, phoneContacts, profile, preferences, shortcuts, blocked, chatLists, language, reactionOutbox, settingsOutbox} = state;
+  return relayStorage.saveData(account.id, {chats, stories, calls, groups, connectedPeople, phoneContacts, profile, preferences, shortcuts, blocked, chatLists, language, reactionOutbox, settingsOutbox}, durable);
 }
 
 function escapeHtml(value) {
@@ -270,7 +271,7 @@ function visibleChats(phone = relaySearchPhoneNumber(state.search)) {
       if (state.filter === 'favorites' && !chat.favorite) return false;
       if (list && !list.chats.includes(id)) return false;
       return !query || people[id].name.toLowerCase().includes(query) ||
-        (!chat.lock && chat.messages.some(message => message.text.toLowerCase().includes(query)));
+        (!chatIsLocked(id) && chat.messages.some(message => message.text.toLowerCase().includes(query)));
     })
     .sort(([left, a], [right, b]) => Number(right === phoneMatch) - Number(left === phoneMatch) ||
       Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updated || 0) - (a.updated || 0));
@@ -284,7 +285,8 @@ function chatRows() {
     const end = `<span class="row-end"><span class="${chat.unread ? 'unread-time' : ''}">${escapeHtml(chat.time || '')}</span><span class="row-flags">${flags.map(icon).join('')}${chat.unread ? `<span class="badge">${chat.unread}</span>` : ''}</span></span>`;
     const title = people[id].name;
     const last = chat.messages.at(-1);
-    const preview = chat.lock ? icon('lock') + '<span>Locked chat</span>' :
+    const preview = relayChatExpiryPending(id) ? icon('timer') + '<span>Checking timer…</span>' :
+      chat.lock ? icon('lock') + '<span>Locked chat</span>' :
       (last ? relayLiveDeliveryLabel(last) : '') + '<span>' + escapeHtml(last ? relayChatPreviewText(last) : 'No messages yet') + '</span>';
     const typing = typingPreview(id);
     const visual = `<span class="avatar-wrap">${avatar(id)}${chosen ? `<span class="selection-check">${icon('tick')}</span>` : ''}</span>`;
@@ -477,7 +479,7 @@ function settingsHeader(title, action, label) {
 function settingsChatChooser(title, action) {
   const chats = Object.keys(state.chats).filter(id => people[id] && !state.chats[id].hiddenLocally && !state.chats[id].lock);
   showDialog(title, chats.map(id => row({visual:avatar(id),title:people[id].name,
-    subtitle:action === 'profile-disappearing' ? relayDisappearingLabels[state.chats[id].disappearing] || 'Off' : '',
+    subtitle:action === 'profile-disappearing' ? relayDisappearingLabels[relayChatTimerOption(id)] : '',
     action,value:id})).join('') || '<p>No eligible chats on this device.</p>');
 }
 
@@ -510,35 +512,22 @@ function messageText(text) {
   if (/^https?:\/\/[^\s]+$/i.test(text)) {
     try {
       const url = new URL(text);
-      if (!url.username && !url.password) return `<a class="chat-link" href="${escapeHtml(url.href)}" rel="noopener noreferrer" target="_blank">
+      if (!url.username && !url.password) return relayVideoLinkCard(url) || `<a class="chat-link" href="${escapeHtml(url.href)}" rel="noopener noreferrer" target="_blank">
         <strong>${escapeHtml(url.hostname)}</strong><span>${escapeHtml(text)}</span></a>`;
     } catch { /* Keep invalid links as ordinary text. */ }
   }
   return `<p>${escapeHtml(text)}</p>`;
 }
 
-function isEmojiOnlyMessage(value) {
+function isSingleEmojiMessage(value) {
   if (typeof value !== 'string') return false;
-  const text = value.trim();
-  if (!text) return false;
-  // Match each cluster separately so ordinary digits, words and punctuation
-  // keep their message bubble even when the text also contains emoji.
-  const emoji = /(?:[0-9#*]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:(?![©®™])\p{Extended_Pictographic}\uFE0F?|[©®™]\uFE0F)\p{Emoji_Modifier}?(?:[\u{E0020}-\u{E007E}]+\u{E007F})?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)/uy;
-  const spaces = /\s*/y;
-  let offset = 0;
-  while (offset < text.length) {
-    emoji.lastIndex = offset;
-    if (!emoji.test(text)) return false;
-    spaces.lastIndex = emoji.lastIndex;
-    spaces.test(text);
-    offset = spaces.lastIndex;
-  }
-  return true;
+  // Match one whole emoji, including flags, keycaps, skin tones and joined sequences.
+  return /^(?:[0-9#*]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:(?![©®™])\p{Extended_Pictographic}\uFE0F?|[©®™]\uFE0F)\p{Emoji_Modifier}?(?:[\u{E0020}-\u{E007E}]+\u{E007F})?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)$/u.test(value.trim());
 }
 
-function messageMarkup(message, id, index) {
-  const emojiOnly = !message.media && !message.scene && !message.file && !message.contactId && isEmojiOnlyMessage(message.text);
-  const art = message.media?.kind === 'sticker' || message.media?.kind === 'gif' || emojiOnly;
+function messageMarkup(message, id, index, albumTile = false, more = 0) {
+  const singleEmoji = !message.media && !message.scene && !message.file && !message.contactId && isSingleEmojiMessage(message.text);
+  const art = message.media?.kind === 'sticker' || message.media?.kind === 'gif' || singleEmoji;
   const picture = message.scene ? `<span class="message-image scene scene-${message.scene}" role="img" aria-label="${escapeHtml(message.imageLabel || 'Sunrise over Cedar Ridge')}"></span>` : '';
   const attachment = message.file ? '<span class="file-label">Attachment</span>' : '';
   const shared = message.contactId && people[message.contactId] ? `<button class="shared-contact" type="button"
@@ -546,19 +535,26 @@ function messageMarkup(message, id, index) {
     ${avatar(message.contactId)}<span><strong>${escapeHtml(people[message.contactId].name)}</strong><small>Shared contact</small></span>
   </button>` : '';
   const selected = messageIsSelected(message,id);
-  return `<article class="message${message.sent ? ' sent' : ''}${art ? ' message-art' : ''}${selected ? ' is-message-selected' : ''}" data-message="${index}" data-chat-id="${id}" tabindex="0" aria-keyshortcuts="Shift+F10"${selected ? ' aria-current="true"' : ''}>
-    ${picture}${attachment}${shared || (message.media ? relayComposerMessage(message) : messageText(message.text))}
-    ${message.liveId && !message.sent && people[id].group ? `<span class="file-label">${escapeHtml(relayLiveSenderLabel(message))}</span>` : ''}
-    <time>${message.starred ? icon('star') : ''}${escapeHtml(message.time)}${message.sent && !message.liveId ? icon('check') : ''}${relayLiveDeliveryLabel(message)}</time>
+  const visual = relayIsVisualMedia(message.media) && message.media.key;
+  const mediaCard = visual || !message.media && relayIsVideoLinkMessage(message.text);
+  return `<article class="message${message.sent ? ' sent' : ''}${art ? ' message-art' : ''}${singleEmoji ? ' message-emoji' : ''}${mediaCard ? ' media-card' : ''}${albumTile ? ' media-album-tile' : ''}${selected ? ' is-message-selected' : ''}" data-message="${index}" data-chat-id="${id}" tabindex="0" aria-keyshortcuts="Shift+F10"${selected ? ' aria-current="true"' : ''}>
+    ${picture}${attachment}${shared || (message.media ? relayComposerMessage(message, index, more) : messageText(message.text))}
+    ${albumTile ? '' : `${message.liveId && !message.sent && people[id].group ? `<span class="file-label">${escapeHtml(relayLiveSenderLabel(message))}</span>` : ''}
+    ${visual ? relayMediaCardFooter(message) : relayMessageTime(message)}
     ${message.media || /^https?:/.test(message.text) ? button('forward','Forward message','forward','forward-message',index) : ''}
-    <button type="button" class="message-star" data-action="star-message" data-value="${index}" aria-label="${message.starred ? 'Unstar message' : 'Star message'}" aria-pressed="${Boolean(message.starred)}">${icon('star')}</button>
+    <button type="button" class="message-star" data-action="star-message" data-value="${index}" aria-label="${message.starred ? 'Unstar message' : 'Star message'}" aria-pressed="${Boolean(message.starred)}">${icon('star')}</button>`}
     ${relayReactionBadges(message,index)}
   </article>`;
+}
+
+function relayMessageTime(message, status = message) {
+  return `<time>${message.starred ? icon('star') : ''}${escapeHtml(message.time)}${message.sent && !message.liveId ? icon('check') : ''}${relayLiveDeliveryLabel(status)}</time>`;
 }
 
 function conversation() {
   const id = state.chat;
   const chat = state.chats[id];
+  if (relayChatExpiryPending(id)) return emptyPanel('timer', 'Checking the chat timer', 'Connect to update the conversation.');
   if (chatIsLocked(id)) return emptyPanel('lock', 'Locked chat', 'Select the chat and enter its PIN to open it.');
   if (!chat) return emptyPanel('chats', 'Your conversations', 'Choose a chat or start a new one.');
   const person = people[id];
@@ -573,7 +569,8 @@ function conversation() {
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  const messages = chat.messages.map((message, index) => {
+  const messages = relayMediaCards(chat.messages).map(entries => {
+    const {message, index} = entries[0];
     const date = new Date(message.createdAt || 0);
     const day = !message.createdAt ? (['Yesterday','Monday','Sunday'].includes(message.time) ? message.time : 'Today')
       : date.toDateString() === today.toDateString() ? 'Today'
@@ -581,10 +578,10 @@ function conversation() {
       : date.toLocaleDateString(undefined, {day:'numeric', month:'short', year:'numeric'});
     const separator = previousDay === day ? '' : '<div class="day-marker">' + escapeHtml(day) + '</div>';
     previousDay = day;
-    return separator + messageMarkup(message, id, index);
+    return separator + (entries.length === 1 ? messageMarkup(message, id, index) : relayAlbumMarkup(entries, id));
   }).join('') || '<p class="empty-list">No messages yet.</p>';
   const notice = chat.liveTopic ? relayChatNotice(id) : '';
-  return `${title}${selection.length ? '' : renderPinnedMessages(chat)}<div data-chat-theme="${relayChatTheme(chat)}" class="message-scroll ${state.preferences['Show message wallpaper'] ? '' : 'no-wallpaper'} ${state.preferences['Larger message text'] ? 'large-text' : ''}"><div class="message-stack">${notice}${messages}${relayPendingFileRows(id)}</div></div>
+  return `${title}${selection.length ? '' : relaySharedTimerNotice(id) + renderPinnedMessages(chat)}<div data-chat-theme="${relayChatTheme(chat)}" class="message-scroll ${state.preferences['Show message wallpaper'] ? '' : 'no-wallpaper'} ${state.preferences['Larger message text'] ? 'large-text' : ''}"><div class="message-stack">${notice}${messages}${relayPendingFileRows(id)}</div></div>
     ${state.blocked.includes(id) ? '<div class="composer blocked-note">You blocked this contact. Use conversation actions to unblock.</div>' : chat.liveTopic ? relayLiveComposer(id) : relayAndroidComposer()}
   `;
 }
@@ -705,6 +702,8 @@ function renderDetail(scrollToEnd = true) {
   }
   if (wasTyping && composer?.form.dataset.composerChat === chat) composer.focus({preventScroll: true});
   relayLoadChatMedia(detail);
+  relayLoadYouTubeTitles(detail);
+  animateSentMessage();
   if (relayPhoneRegistration) relayObserveReadMessages();
 }
 
@@ -755,6 +754,9 @@ function mainMenuItems() {
 }
 
 function openTab(tab) {
+  const previousTab = tabs.findIndex(([key]) => key === state.tab);
+  const nextTab = tabs.findIndex(([key]) => key === tab);
+  const slide = !state.mobileDetail && previousTab >= 0 && nextTab >= 0 && previousTab !== nextTab;
   clearMessageSelection();
   relayStopTyping();
   unlockedChat = null;
@@ -767,10 +769,12 @@ function openTab(tab) {
   if (tab === 'settings') state.setting = null;
   state.mobileDetail = tab === 'settings';
   render({keepScroll: false});
+  if (slide) slidePhonePane(sidebar, Math.sign(nextTab - previousTab));
 }
 
 function openChat(id) {
   if (chatIsLocked(id)) return promptChatLock(id, 'open');
+  const opening = !state.mobileDetail;
   clearMessageSelection();
   if (state.chat !== id) relayStopTyping();
   unlockedChat = state.chats[id]?.lock ? id : null;
@@ -783,6 +787,7 @@ function openChat(id) {
   state.chats[id].unread = 0;
   saveDemo();
   render();
+  if (opening) slidePhonePane(detail, 1);
   if (state.chats[id].liveTopic) {
     relayUpdateLiveStatus();
     relayRefreshPhonePresence();
@@ -949,7 +954,7 @@ function newGroup(withContact) {
 
 function starredMessages() {
   const messages = Object.entries(state.chats).flatMap(([id, chat]) =>
-    chat.lock ? [] : chat.messages.flatMap((message, index) => message.starred ? row({
+    chatIsLocked(id) ? [] : chat.messages.flatMap((message, index) => message.starred ? row({
       visual: avatar(id), title: people[id].name, subtitle: `<span>${escapeHtml(message.text)}</span>`,
       action: 'profile-show-message', value: `${id}:${index}`
     }) : []));
@@ -967,18 +972,23 @@ function timeNow() {
 }
 
 function appendChatMessage(id, text, extra = {}, {durable = false, unread = false} = {}) {
-  if (!text || !people[id] || state.blocked.includes(id)) return false;
+  return appendChatMessages(id, [{text, ...extra}], {durable, unread});
+}
+
+function appendChatMessages(id, messages, {durable = false, unread = false} = {}) {
+  if (!messages.length || messages.some(message => !message.text) || !people[id] || state.blocked.includes(id)) return false;
   const chat = state.chats[id] ||= {messages: []};
   const now = Date.now();
-  const expiration = relayDisappearingOptions[chat.disappearing];
+  const expiration = relayUsesSharedTimer(chat) ? 0 : relayDisappearingOptions[chat.disappearing];
   const previous = {time: chat.time, updated: chat.updated, unread: chat.unread, hiddenLocally: chat.hiddenLocally};
   delete chat.hiddenLocally;
   chat.time = timeNow();
   chat.updated = now;
-  if (unread) chat.unread = (chat.unread || 0) + 1;
-  chat.messages.push({text, createdAt: now, time: chat.time, sent: true, ...extra, ...(expiration ? {expiresAt: now + expiration} : {})});
+  if (unread) chat.unread = (chat.unread || 0) + messages.length;
+  for (const message of messages) chat.messages.push({createdAt: now, time: chat.time, sent: true, ...message,
+    ...(expiration ? {expiresAt: now + expiration} : {})});
   if (saveDemo(durable)) return true;
-  chat.messages.pop();
+  chat.messages.length -= messages.length;
   Object.assign(chat, previous);
   return false;
 }
@@ -986,6 +996,7 @@ function appendChatMessage(id, text, extra = {}, {durable = false, unread = fals
 function sendMessage(field) {
   if (state.chats[state.chat]?.liveTopic) return relaySendLiveText(field);
   if (!appendChatMessage(state.chat, field.value.trim())) return;
+  stageSentMessage(state.chat, field.form);
   field.value = '';
   render();
   document.querySelector('#message')?.focus();
@@ -1095,10 +1106,12 @@ const actions = {
   },
   back: () => {
     if (dismissMessageSelection()) return;
+    const leavingChat = state.tab === 'chats' && state.mobileDetail;
     relayStopTyping();
     unlockedChat = null;
     state.mobileDetail = false;
     render({scrollToEnd: false});
+    if (leavingChat) slidePhonePane(sidebar, -1);
     sidebar.querySelector('.is-selected, h1')?.focus({preventScroll: true});
   },
   compose: () => relayConnectedAuth ? relayShowLiveChatForm(false) : contactPicker('New chat', 'pick-chat'),
@@ -1380,6 +1393,7 @@ document.addEventListener('change', event => {
     state.preferences[input.dataset.preference] = input.checked;
     document.body.classList.toggle('reduce-motion', Boolean(state.preferences['Reduce motion']));
     saveDemo();
+    if (syncedPreferenceKeys.includes(input.dataset.preference)) relayQueueAccountSetting(input.dataset.preference,input.checked);
     if (input.dataset.preference === 'Show online status' && relayPhoneRegistration) {
       if (!input.checked) relayStopTyping();
       relayRefreshPhonePresence(relayLiveConnection, true);
@@ -1390,10 +1404,11 @@ document.addEventListener('change', event => {
   } else if (input.name === 'settings-color' && Object.hasOwn(relayChatThemes, input.value)) {
     state.preferences['Chat color'] = input.value;
     saveDemo();
+    relayQueueAccountSetting('Chat color',input.value);
   } else if (input.id === 'attachment' && input.files[0]) {
     const file = input.files[0];
     input.value = '';
-    relaySendSelectedFile(relayComposerTarget(), file, 'file');
+    relaySendSelectedFiles(relayComposerTarget(), [file], 'file');
   }
 });
 
@@ -1503,10 +1518,14 @@ if (relayAndroidApp) {
 // Local privacy screen. A successful PIN check is valid only while this chat is open.
 let unlockedChat = null;
 function chatIsLocked(id) {
-  return Boolean(state.chats?.[id]?.lock && id !== unlockedChat);
+  return relayChatExpiryPending(id) || Boolean(state.chats?.[id]?.lock && id !== unlockedChat);
 }
 
 function promptChatLock(id, mode) {
+  if (relayChatExpiryPending(id)) {
+    relaySyncLiveChats();
+    return announce('Checking the disappearing chat timer.');
+  }
   const chat = state.chats[id];
   if (!chat || !crypto.subtle) return announce('Chat lock needs a secure connection.');
   const setup = mode === 'set';

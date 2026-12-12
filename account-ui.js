@@ -465,6 +465,7 @@ async function relayUpdatePhoneUsername(form, rename) {
     if (!rename) return relayStartSession(session, 'Your account is ready');
     state.profile = {name: relayPhoneRegistration ? relayActiveAccount().number : username, about: values.get('about').trim()};
     saveDemo();
+    relayQueueAccountSetting('About',state.profile.about);
     render();
     announce('Profile saved');
   } catch (error) {

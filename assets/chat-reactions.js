@@ -329,7 +329,7 @@ function cancelReactionPress() {
 
 detail.addEventListener('pointerdown', event => {
   if (event.button !== 0 || !event.isPrimary ||
-      event.target.closest('button,input,textarea,video,audio') ||
+      event.target.closest('button:not(.media-open),input,textarea,video[controls],audio') ||
       event.target.closest('.live-composer')) return;
   const article = event.target.closest('article.message[data-message]');
   if (!article || !reactionMessage(article)) return;
