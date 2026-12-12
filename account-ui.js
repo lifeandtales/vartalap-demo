@@ -301,7 +301,7 @@ function relayRestoreAccountData(session, resetNavigation = true) {
   const account = relayCurrentAccount(relayStorage.directory(), session);
   if (relayPhoneRegistration) {
     return restoreDemo({chats: {}, stories: [], calls: [], ...saved,
-      profile: {name: account.number, about: saved.profile?.about || ''}}, resetNavigation);
+      profile: {...saved.profile, name: account.number, about: saved.profile?.about || ''}}, resetNavigation);
   }
   const name = account?.username || saved.profile?.name || account?.email?.split('@')[0];
   restoreDemo(name ? {...saved, profile: {name, about: saved.profile?.about || ''}} : saved, resetNavigation);
@@ -443,29 +443,26 @@ async function relayCacheUsername(session, username) {
 
 async function relayUpdatePhoneUsername(form, rename) {
   const session = relaySession;
-  if (!relayPhoneRegistration && (!relayConnectedAuth || !session?.accessToken || !relayActiveAccount()?.number)) return;
+  if (!relayConnectedAuth || !session?.accessToken || !relayActiveAccount()?.number) return;
   const values = new FormData(form);
   const requested = relayNormalizeUsername(values.get('username'));
   const feedback = form.querySelector('.auth-feedback');
   feedback.textContent = '';
-  if (!requested && (!relayPhoneRegistration || values.get('username').trim())) {
+  if (!requested) {
     feedback.textContent = 'Use 3–24 letters, numbers or underscores, starting with a letter.';
     return;
   }
   const submit = form.querySelector('[type="submit"]');
   submit.disabled = true;
   try {
-    const username = relayPhoneRegistration
-      ? (await relayPhoneRequest('username', {username: requested || ''})).username
-      : await relaySavePhoneUsername(session.accessToken, requested, rename);
+    const username = await relaySavePhoneUsername(session.accessToken, requested, rename);
     if (relaySession !== session) return;
     if (username !== requested) throw new Error('Invalid username response.');
     await relayCacheUsername(session, username);
     if (relaySession !== session) return;
     if (!rename) return relayStartSession(session, 'Your account is ready');
-    state.profile = {name: relayPhoneRegistration ? relayActiveAccount().number : username, about: values.get('about').trim()};
+    state.profile = {name: username, about: values.get('about').trim()};
     saveDemo();
-    relayQueueAccountSetting('About',state.profile.about);
     render();
     announce('Profile saved');
   } catch (error) {
@@ -540,7 +537,7 @@ function relayAccountSettings() {
   if (!account) return '';
   if (relayPhoneRegistration) return `
     <div class="setting-option"><span><strong>Phone number</strong><small class="account-number">${escapeHtml(account.number)}</small></span></div>
-    <div class="setting-option"><span><strong>Username</strong><small>${account.username ? '@' + escapeHtml(account.username) : ''}</small></span>
+    <div class="setting-option"><span><strong>Profile name</strong><small>${escapeHtml(relayDisplayProfileName())}</small></span>
       ${relayAction('Edit profile', 'setting', 'profile')}</div>
     <p class="setting-description">Phone numbers are unverified. Your account key and message history stay on this device. Clearing its data removes access.</p>`;
   if (relayPhoneDemo) return `

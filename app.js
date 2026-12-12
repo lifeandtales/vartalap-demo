@@ -93,7 +93,7 @@ const initialCalls = [
 ];
 
 const settings = {
-  profile: {title: 'Profile', icon: 'person', summary: 'Name and about'},
+  profile: {title: 'Profile', icon: 'person', summary: 'Profile name and bio'},
   account: {title: 'Account', icon: 'key', summary: 'Account security and phone number'},
   privacy: {title: 'Privacy', icon: 'lock', summary: 'Blocked contacts, disappearing messages and read receipts', fields: [
     ['Show online status', 'Share online and last seen in direct chats and show when you type'],
@@ -451,7 +451,8 @@ function renderSidebar() {
 
 function settingsRows() {
   const username = relayActiveAccount()?.username;
-  const name = username ? '@' + username : state.profile.name;
+  const name = relayPhoneRegistration ? state.profile.name : username ? '@' + username : state.profile.name;
+  const profileName = relayPhoneRegistration ? relayDisplayProfileName() : '';
   const sections = [
     ['Your account', ['account', 'privacy', 'lists']],
     ['Make it yours', ['chats', 'appearance', 'notifications', 'storage', 'family', 'accessibility', 'language']],
@@ -459,6 +460,7 @@ function settingsRows() {
   ];
   return `<div class="settings-profile">
     <button type="button" class="profile-photo-trigger" data-action="setting" data-value="profile" aria-label="Open your profile">${avatar('you')}</button><div class="settings-profile-text"><strong>${escapeHtml(name)}</strong>
+    ${profileName ? `<p>${escapeHtml(profileName)}</p>` : ''}
     ${state.profile.about ? `<p>${escapeHtml(state.profile.about)}</p>` : ''}</div>
     ${button('edit','Edit profile','setting','plain','profile')}</div>
     <label class="search-box settings-search">${icon('search')}<input id="search-settings" type="search" aria-label="Search settings" placeholder="Search settings"></label>
@@ -623,11 +625,13 @@ function settingDetail() {
     body = `<div class="info-inner profile-form"><div class="profile-photo-editor">${avatar('you')}
       ${relayPhoneRegistration ? button('edit','Change profile photo','profile-photo-source','primary profile-photo-pencil') : ''}</div><form id="profile-form">
       ${relayPhoneRegistration ? `<p class="account-number">${escapeHtml(state.profile.name)}</p>` : ''}
-      ${relayPhoneRegistration || username ? `<label>Username${relayPhoneRegistration ? ' (optional)' : ''}<input class="text-field" name="username" value="${escapeHtml(username || '')}"
-        maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" ${relayPhoneRegistration ? '' : 'required'}></label>` :
-        `<label>Name<input class="text-field" name="name" value="${escapeHtml(state.profile.name)}" maxlength="40" required></label>`}
-      <label>About<input class="text-field" name="about" value="${escapeHtml(state.profile.about)}" maxlength="80"></label>
-      ${relayPhoneRegistration || username ? '<p class="auth-feedback" role="alert"></p>' : ''}
+      ${!relayPhoneRegistration && username ? `<label>Profile name<input class="text-field" name="username" value="${escapeHtml(username)}"
+        maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+        <label>Bio<input class="text-field" name="about" value="${escapeHtml(state.profile.about)}" maxlength="100"></label>
+        <p class="auth-feedback" role="alert"></p>` : [
+          relayProfileField('name', relayPhoneRegistration ? relayDisplayProfileName() : state.profile.name),
+          relayProfileField('about', state.profile.about)
+        ].join('')}
       <button class="primary-button" type="submit">Save profile</button>
     </form></div>`;
   } else if (state.setting === 'language') {
@@ -691,7 +695,10 @@ function renderDetail(scrollToEnd = true) {
   const wasTyping = previous && document.activeElement === previous;
   const scrollTop = detail.querySelector('.message-scroll')?.scrollTop;
   const views = {chats: conversation, stories: storyViewer, calls: callDetails, settings: settingDetail};
+  const profileDraft = detail.querySelector('#profile-form');
+  const profileFocus = profileDraft?.contains(document.activeElement) ? document.activeElement.name : '';
   detail.innerHTML = views[state.tab]();
+  if (profileDraft) relayRestoreProfileDraft(profileDraft, profileFocus);
   const scroll = detail.querySelector('.message-scroll');
   if (scroll) scroll.scrollTop = scrollToEnd ? scroll.scrollHeight : (scrollTop || 0);
   const composer = detail.querySelector('#message');
@@ -1318,15 +1325,9 @@ document.addEventListener('focusin', event => {
 
 const formActions = {
   'message-form': form => sendMessage(form.querySelector('textarea')),
-  'profile-form': dataForm => {
-    if (dataForm.elements.username) return relayUpdatePhoneUsername(dataForm, true);
-    const data = new FormData(dataForm);
-    const name = data.get('name').trim();
-    if (!name) return;
-    state.profile = {name, about: data.get('about').trim()};
-    saveDemo();
-    render();
-    announce('Profile saved');
+  'profile-form': form => {
+    if (form.elements.username) return relayUpdatePhoneUsername(form, true);
+    relaySaveProfileForm(form);
   },
   'group-form': groupForm => {
     const data = new FormData(groupForm);
@@ -1365,6 +1366,7 @@ document.addEventListener('submit', event => {
 });
 
 document.addEventListener('input', event => {
+  if (event.target.dataset.profileField && !event.isComposing) relayShowProfileFieldState(event.target);
   if (event.target.id === 'search-settings') {
     const term = event.target.value.trim().toLowerCase();
     let count = 0;
@@ -1385,6 +1387,10 @@ document.addEventListener('input', event => {
     event.target.style.height = 'auto';
     event.target.style.height = `${event.target.scrollHeight + 2}px`;
   }
+});
+
+document.addEventListener('compositionend', event => {
+  if (event.target.dataset.profileField) relayShowProfileFieldState(event.target);
 });
 
 document.addEventListener('change', event => {

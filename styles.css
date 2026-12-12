@@ -127,6 +127,13 @@ h1 { font-size: 32px; letter-spacing: -.06em; font-weight: 770; }
 .info-inner .avatar { width: 72px; height: 72px; font-size: 18px; }
 .info-inner form { display: grid; width: min(300px, 100%); gap: 10px; }
 .profile-form label, .field-label { display: grid; gap: 6px; text-align: left; font-size: 13px; font-weight: 650; }
+.profile-field { margin-block-end: 12px; text-align: left; }
+.profile-field-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-block-start: 5px; }
+.profile-field-meta small { text-align: start; }
+.profile-field-count { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.profile-field .auth-feedback { margin: 5px 0 0; }
+.profile-field .auth-feedback:empty { display: none; }
+#profile-form textarea { min-height: 76px; resize: vertical; }
 .text-field { width: 100%; padding: 9px 11px; border: 1px solid #dce1ef; border-radius: 9px; background: white; color: var(--ink); }
 .primary-button { width: fit-content; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 10px 15px; min-height: 40px; border-radius: 10px; background: var(--blue); color: white; font-size: 13px; font-weight: 700; }
 .primary-button .icon { width: 16px; height: 16px; }

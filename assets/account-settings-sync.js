@@ -8,7 +8,8 @@ function relayInitialAccountSettings() {
   for (const key of syncedPreferenceKeys) {
     if (state.preferences[key] !== undefined) settings[key] = state.preferences[key];
   }
-  settings.About = state.profile.about || '';
+  const about = state.profile.about || '';
+  if (!relayProfileTextState(about, 'about').error) settings.About = about;
   settings.Lists = relaySyncedLists(state.chatLists);
   return settings;
 }
@@ -18,8 +19,12 @@ function relaySyncedLists(lists) {
 }
 
 function relayQueueAccountSetting(key, value) {
+  relayQueueAccountSettings({[key]: value});
+}
+
+function relayQueueAccountSettings(settings) {
   if (!relayPhoneRegistration || !relaySession) return;
-  state.settingsOutbox[key] = structuredClone(value);
+  Object.assign(state.settingsOutbox, structuredClone(settings));
   saveDemo(true);
   relaySyncAccountSettings(relayLiveConnection,true);
 }
@@ -60,6 +65,10 @@ async function relaySyncAccountSettings(connection, force = false) {
         state.preferences[key] = accessible[key];
         changed = true;
       }
+    }
+    if (typeof accessible['Profile name'] === 'string' && state.profile.profileName !== accessible['Profile name']) {
+      state.profile.profileName = accessible['Profile name'];
+      changed = true;
     }
     if (typeof accessible.About === 'string' && state.profile.about !== accessible.About) {
       state.profile.about = accessible.About;
