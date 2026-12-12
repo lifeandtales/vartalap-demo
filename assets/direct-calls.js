@@ -113,7 +113,7 @@ async function receiveCallSignal(key, peer, body) {
   if (body.action === 'end' && call?.id === body.id && call.key === key) return endDirectCall('Call ended', false);
   if (typeof body.sdp !== 'string' || body.sdp.length > 13500 || typeof body.video !== 'boolean') return;
   if (body.action === 'offer') {
-    if (call || dialog.open || document.hidden) return;
+    if (call || dialog.open || document.hidden || !state.preferences['Call alerts']) return;
     showDirectCall({...route, id:body.id, video:body.video, outgoing:false, offer:body.sdp});
   } else if (body.action === 'answer' && call?.outgoing && call.key === key && call.id === body.id &&
       call.pc?.signalingState === 'have-local-offer') {

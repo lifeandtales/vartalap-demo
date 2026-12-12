@@ -31,6 +31,33 @@ async function relayPhoneIdentity(create = false) {
 
 let relayIdentity;
 
+// Only one writable desktop workspace may consume mail for an identity.
+let releasePhoneWorkspace;
+function relayClaimPhoneWorkspace() {
+  if (relayAndroidApp || releasePhoneWorkspace) return Promise.resolve(true);
+  if (!navigator.locks) return Promise.resolve(false);
+  return new Promise(resolve => {
+    navigator.locks.request('vartalap-registered-workspace', { ifAvailable: true }, lock => {
+      if (!lock) { resolve(false); return; }
+      return new Promise(release => {
+        releasePhoneWorkspace = release;
+        resolve(true);
+      });
+    }).catch(() => resolve(false));
+  });
+}
+
+function relayCachedPhoneSession() {
+  if (!relayIdentity) return null;
+  const accounts = Object.values(relayStorage.directory().accounts);
+  const account = accounts.find(item => item.publicKey === relayIdentity.publicKey && item.devices[item.id]);
+  if (account) return {accountId: account.id, deviceId: account.id};
+  const previous = relayStorage.session();
+  const legacy = relayCurrentAccount(relayStorage.directory(), previous);
+  // Previously saved sessions predate the public key binding in this cache.
+  return legacy && !legacy.publicKey && accounts.length === 1 ? previous : null;
+}
+
 function relayPhoneRequest(operation, args = {}) {
   return relaySupabaseRequest('/rest/v1/rpc/vartalap_phone_request', {
     method: 'POST', body: {operation, account_key: relayIdentity.secret, args}
@@ -43,6 +70,20 @@ async function relayConnectNumber(registration) {
   try {
     relayIdentity = await relayPhoneIdentity(Boolean(registration));
     if (!relayIdentity) return relayWelcome();
+    if (!await relayClaimPhoneWorkspace()) {
+      relayShowOnboarding({
+        eyebrow: 'वार्तालाप', title: 'Open one chat window',
+        description: navigator.locks ? 'Close the other वार्तालाप tab, then try again.' :
+          'Use an up-to-date browser to safely open your chats.',
+        content: '<button id="retry-account" class="primary-button" type="button">Try again</button>'
+      });
+      onboarding.querySelector('#retry-account').onclick = () => relayRun(() => relayConnectNumber(registration));
+      return;
+    }
+    if (!registration && !navigator.onLine) {
+      const cached = relayCachedPhoneSession();
+      if (cached) return relayStartSession(cached);
+    }
     const profile = registration
       ? await relayPhoneRequest('register', {...registration, public_key: relayIdentity.publicKey})
       : await relayPhoneRequest('profile');
@@ -53,6 +94,7 @@ async function relayConnectNumber(registration) {
       const account = directory.accounts[id] ||= {id, devices: {}, knownClients: []};
       account.number = profile.number;
       account.username = profile.username;
+      account.publicKey = profile.public_key;
       // A shared local identifier keeps reloads and same-origin tabs consistent.
       account.devices[id] = {label: relayLinkedLabel(), signedIn: Date.now()};
       return {accountId: id, deviceId: id};
@@ -61,6 +103,10 @@ async function relayConnectNumber(registration) {
   } catch (error) {
     if (error.code === '23505') return relayWelcome('This number is already registered. Open the original device or browser.');
     if (error.code === '42501' && !registration) return relayWelcome();
+    if (!registration && (!error.status || error.status >= 500)) {
+      const cached = relayCachedPhoneSession();
+      if (cached) return relayStartSession(cached, 'Offline · Showing chats saved on this device');
+    }
     if (!relayIdentity) return relayWelcome('Enable storage in this browser to keep your account key.');
     relayShowOnboarding({
       eyebrow: 'ACCOUNT CONNECTION', title: 'Could not reach your account',
@@ -153,6 +199,19 @@ async function relayReceivePhonePacket(connection, key, packet) {
     if (savePrivateUpdate(key, body)) await relayDeliveryRequest('ack', args);
     return;
   }
+  if (body.media?.size && !state.preferences['Auto-download media'] &&
+      !state.chats[key]?.messages.some(message => message.liveId === id && message.liveSender === peer)) {
+    const media = relayMediaDescriptor(body.media);
+    if (!media.size || typeof body.caption !== 'string' || body.caption.length > 2000) return;
+    const expires = packet.expires ? Date.parse(packet.expires) : Date.now() + 7 * 86400000;
+    if (!(expires > Date.now())) return;
+    const pending = connection.pendingAttachments ||= new Map();
+    const token = peer + ':' + id;
+    const previous = pending.get(token);
+    pending.set(token, {key, peer, me, route, body, args, expires});
+    if (!previous) relayRefreshLiveView(key, true);
+    return;
+  }
   const delivery = relayStoreAndAckPhoneMessage(connection, key, peer, me, route, body, args);
   if (body.media?.size > relayPartSize) {
     // A slow multipart transfer must not stall the inbox. The receiver limits
@@ -163,10 +222,38 @@ async function relayReceivePhonePacket(connection, key, packet) {
   return delivery;
 }
 
+function relayClearPendingAttachments(key) {
+  const pending = relayLiveConnection?.pendingAttachments;
+  if (!pending) return;
+  for (const [token, file] of pending) if (file.key === key) pending.delete(token);
+}
+
+function relayPendingFileRows(key) {
+  if (!relayPhoneRegistration || state.blocked.includes(key)) return '';
+  const pending = relayLiveConnection?.pendingAttachments;
+  if (!pending) return '';
+  for (const [token, file] of pending) if (file.expires <= Date.now()) pending.delete(token);
+  return [...pending].filter(([,file]) => file.key === key).map(([token,file]) =>
+    `<article class="message"><p>${escapeHtml(file.body.caption)}</p><button type="button" class="text-button" data-action="download-pending-file" data-value="${token}">Download attachment</button></article>`
+  ).join('');
+}
+
+actions['download-pending-file'] = async token => {
+  const connection = relayLiveConnection;
+  const file = connection?.pendingAttachments?.get(token);
+  if (!file || file.key !== state.chat || !relayIsLiveConnection(connection) ||
+      state.blocked.includes(file.key) || chatIsLocked(file.key) || file.expires <= Date.now()) return;
+  try {
+    await relayStoreAndAckPhoneMessage(connection, file.key, file.peer, file.me, file.route, file.body, file.args);
+    if (connection.pendingAttachments.has(token)) announce('Attachment is unavailable or still loading. Try again shortly.');
+  } catch { announce('Could not download the attachment. Try again.'); }
+};
+
 async function relayStoreAndAckPhoneMessage(connection, key, peer, me, route, body, args) {
   const {id} = args;
   // A failed local write must leave the envelope available for another attempt.
   if (!await relayAcceptPhoneMessage(connection, key, peer, me, route, body) || !relayIsLiveConnection(connection)) return;
+  if (connection.pendingAttachments?.delete(peer + ':' + id)) relayRefreshLiveView(key, true);
   const acknowledgement = await relayDeliveryRequest('ack', args);
   if (!relayIsLiveConnection(connection)) return;
   if (acknowledgement.status === 'delivered') {
@@ -217,6 +304,7 @@ async function relaySendPhonePacket(connection, key, route, to, kind, body) {
       return;
     }
     if (response.status !== 'sent') {
+      if (response.status === 'unavailable') relayExpireRecipient(connection, key, to, message);
       if (response.status === 'full') announce('Delivery queue full. Your messages are waiting on this device.');
       return;
     }
@@ -363,12 +451,33 @@ window.addEventListener('online', () => {
 });
 
 async function relaySyncPhoneRooms(connection) {
-  const {rooms} = await relayPhoneRequest('sync');
+  const blockRevision = connection.blockRevision;
+  const {rooms, blocked_rooms} = await relayPhoneRequest('sync');
   if (!relayIsLiveConnection(connection)) return;
   let changed = false;
   for (const room of rooms) {
     const result = relayPhoneRoom(connection, room);
     if (result.updated) changed = true;
+  }
+  if (blocked_rooms && !connection.changingBlock && connection.blockRevision === blockRevision) {
+    const blocked = new Set(blocked_rooms.map(room => 'live-' + room));
+    // Transfer blocks from earlier clients, which only stored them locally.
+    if (!connection.checkedBlockState) {
+      for (const key of state.blocked) {
+        if (blocked.has(key) || !state.chats[key]?.liveTopic || people[key]?.group) continue;
+        if (!relayIsLiveConnection(connection) || connection.blockRevision !== blockRevision) return;
+        await relayPhoneRequest('block', {room:key.slice(5)});
+      }
+      if (!relayIsLiveConnection(connection) || connection.blockRevision !== blockRevision) return;
+      connection.checkedBlockState = true;
+    }
+    for (const key of blocked) {
+      if (!state.blocked.includes(key)) {
+        state.blocked.push(key);
+        relayClearPendingAttachments(key);
+        changed = true;
+      }
+    }
   }
   connection.ready = true;
   if (changed) {
@@ -398,7 +507,7 @@ formActions['phone-room-form'] = form => {
   return relayOpenPhoneRoom(numbers, fields.get('name'), form);
 };
 
-async function relayOpenPhoneRoom(numbers, name = null, form = null) {
+async function relayOpenPhoneRoom(numbers, name = null, form = null, savedName = '') {
   const connection = relayLiveConnection;
   const feedback = message => {
     if (form?.isConnected) form.querySelector('.form-feedback').textContent = message;
@@ -417,6 +526,9 @@ async function relayOpenPhoneRoom(numbers, name = null, form = null) {
     if (result.error === 'not_registered') return feedback('Number not registered on वार्तालाप.');
     if (result.error === 'slow_down') return feedback('Too many searches. Try again in a minute.');
     const {key} = relayPhoneRoom(connection, result.rooms[0]);
+    if (savedName && !people[key].group && people[key].phone === numbers[0]) {
+      Object.assign(people[key], {savedName, name: savedName});
+    }
     connection.ready = true;
     saveDemo();
     actions['pick-chat'](key);

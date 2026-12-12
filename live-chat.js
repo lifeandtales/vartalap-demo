@@ -201,6 +201,7 @@ function relayFlushLiveQueue(connection = relayLiveConnection) {
       if (!message.sent || !message.delivery || (message.expiresAt && message.expiresAt <= now)) continue;
       if (relayPhoneRegistration && message.delivery.deadline <= now) continue;
       for (const peer of message.delivery.waiting) {
+        if (message.delivery.unavailable?.includes(peer)) continue;
         if (relayPhoneRegistration && message.delivery.submitted?.includes(peer)) continue;
         if (!chat.liveMembers?.includes(peer)) continue;
         const attemptId = message.liveId + ':' + peer;
@@ -295,7 +296,8 @@ function relayLiveDeliveryLabel(message) {
   if (relayPhoneRegistration) {
     const read = message.delivery.read?.length === total;
     const sent = waiting.every(peer => message.delivery.submitted?.includes(peer));
-    const expired = waiting.length && message.delivery.deadline <= Date.now();
+    const expired = waiting.length && (message.delivery.deadline <= Date.now() ||
+      waiting.every(peer => message.delivery.unavailable?.includes(peer)));
     const status = read ? 'Read' : !waiting.length ? 'Delivered' : expired ? 'Expired' : sent ? 'Sent' : 'Queued';
     const glyph = read || !waiting.length ? 'check' : expired ? 'expired' : sent ? 'tick' : 'queued';
     const label = delivered && waiting.length ? `${status} · Delivered ${delivered}/${total}` : status;
@@ -303,6 +305,15 @@ function relayLiveDeliveryLabel(message) {
   }
   const label = !waiting.length ? 'Delivered' : delivered ? `Delivered ${delivered}/${total}` : 'Queued';
   return `<span class="live-delivery-status">${label}</span>`;
+}
+
+function relayExpireRecipient(connection, key, peer, message) {
+  if (!relayIsLiveConnection(connection)) return;
+  const unavailable = message.delivery.unavailable ||= [];
+  if (!unavailable.includes(peer)) unavailable.push(peer);
+  connection.retry.delete(message.liveId + ':' + peer);
+  saveDemo(true);
+  relayRefreshLiveView(key);
 }
 
 function relayLiveComposer(id) {

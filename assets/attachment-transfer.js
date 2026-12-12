@@ -59,6 +59,10 @@ async function relayUploadMedia(connection, key, route, from, peer, message) {
       relayAcceptLiveEvent(connection, key, peer, 'chat-receipt', {id:message.liveId});
       return;
     }
+    if (result.status === 'unavailable') {
+      relayExpireRecipient(connection, key, peer, message);
+      return;
+    }
     if (result.status === 'full') {
       connection.fileRetryAt = Date.now() + 30000;
       announce('File queue full. Attachments will retry automatically.');

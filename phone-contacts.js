@@ -13,7 +13,7 @@ if (relayAndroidApp && window.RelayContacts) {
   };
 }
 
-function relayReadPhoneContacts(numbers) {
+function relayReadPhoneContacts(numbers, discover = false) {
   if (!window.RelayContacts) return Promise.resolve({status: 'unavailable'});
   const id = relayId();
   return new Promise(resolve => {
@@ -25,7 +25,7 @@ function relayReadPhoneContacts(numbers) {
     const timeout = setTimeout(() => complete({status: 'error'}), 120000);
     relayContactRequests.set(id, complete);
     try {
-      window.RelayContacts.postMessage(JSON.stringify({id, numbers}));
+      window.RelayContacts.postMessage(JSON.stringify({id, numbers, discover}));
     } catch {
       complete({status: 'error'});
     }
@@ -34,46 +34,84 @@ function relayReadPhoneContacts(numbers) {
 
 async function relayShowPhoneContacts() {
   const account = relayActiveAccount();
-  if (!account) return;
-  const session = relaySession;
-  const candidates = new Map(Object.entries(state.connectedPeople)
-    .filter(([id, person]) => state.chats[id]?.liveTopic && !person.group && person.phone)
-    .map(([id, person]) => [person.phone, id]));
   const list = dialog.querySelector('#phone-contact-list');
+  if (!account || !list) return;
+  const session = relaySession;
+  const active = () => dialog.open && list.isConnected && relaySession === session;
   list.innerHTML = '<p class="setting-description" role="status">Checking phone contacts…</p>';
-  const response = await relayReadPhoneContacts([...candidates.keys()]);
-  if (!dialog.open || !list.isConnected || relaySession !== session) return;
+  const response = await relayReadPhoneContacts([], true);
+  if (!active()) return;
   if (response.status !== 'ok' || !Array.isArray(response.matches)) {
     const descriptions = {
       denied: 'Allow Contacts access in Android settings, then reopen this list.',
-      unavailable: 'Contacts access is unavailable. Update Android System WebView and try again.',
+      unavailable: 'Update the Android app and System WebView to find contacts.',
       error: 'Contacts could not be loaded. Reopen this list to try again.'
     };
-    list.querySelector('[role="status"]').textContent = descriptions[response.status] || descriptions.error;
+    list.textContent = descriptions[response.status] || descriptions.error;
     return;
   }
-  const contacts = {};
+
+  const names = new Map();
   for (const match of response.matches) {
-    const id = candidates.get(match?.number);
-    if (!id || typeof match.name !== 'string' || !match.name.trim() || contacts[id]) continue;
-    contacts[id] = {...state.connectedPeople[id], savedName: match.name, name: match.name, phone: match.number, phoneContact: true, color: '#e8eaff'};
+    if (typeof match?.name === 'string' && match.name.trim() &&
+        /^\+[1-9]\d{10,12}$/.test(match.number) && match.number !== account.number) {
+      names.set(match.number, match.name);
+    }
   }
-  const ids = Object.keys(contacts).sort((left, right) => contacts[left].name.localeCompare(contacts[right].name));
-  const connectedPeople = {...state.connectedPeople, ...contacts};
-  const changed = ids.length !== state.phoneContacts.length || ids.some((id, index) =>
-    id !== state.phoneContacts[index] || state.connectedPeople[id]?.name !== contacts[id].name ||
-    state.connectedPeople[id]?.phone !== contacts[id].phone);
-  if (changed && !relayStorage.saveData(account.id, {...relayStorage.data(account.id), connectedPeople, phoneContacts: ids}, true)) {
-    list.querySelector('[role="status"]').textContent = 'Matched contacts could not be saved on this device.';
-    return;
+  const registered = new Set();
+  const known = new Map();
+  for (const [id, person] of Object.entries(state.connectedPeople)) {
+    if (person.group || !person.phone || !state.chats[id]?.liveTopic) continue;
+    known.set(person.phone, id);
+    const name = names.get(person.phone);
+    if (name) registered.add(person.phone);
+    if (name !== person.savedName) {
+      person.savedName = name;
+      person.name = name || person.phone;
+    }
   }
-  state.connectedPeople = connectedPeople;
-  state.phoneContacts = ids;
-  Object.assign(people, contacts);
-  if (!ids.length) {
-    list.querySelector('[role="status"]').textContent = 'Search by number to start a chat. Saved contacts with existing chats appear here.';
-  } else {
-    list.innerHTML = `<p class="phone-contact-count" role="status">${ids.length} matching ${ids.length === 1 ? 'contact' : 'contacts'}</p>` +
-      ids.map(id => row({visual: avatar(id), title: people[id].name, subtitle: escapeHtml(people[id].phone), action: 'pick-chat', value: id})).join('');
+  state.phoneContacts = [...registered].map(number => known.get(number));
+  saveDemo(true);
+
+  const numbers = [...names.keys()].filter(number => !registered.has(number));
+  let cursor = 0;
+  function renderMatches() {
+    const matches = [...registered].sort((a,b) => names.get(a).localeCompare(names.get(b)));
+    list.innerHTML = (matches.length ? matches.map(number => row({
+      visual: known.has(number) ? avatar(known.get(number)) :
+        `<span class="avatar" style="--avatar-color:#d7f1e8" aria-hidden="true">${icon('person')}</span>`,
+      title: names.get(number), subtitle: escapeHtml(number),
+      action: 'pick-phonebook-contact', value: number
+    })).join('') : '<p class="setting-description">No matching contacts yet.</p>') +
+      (cursor < numbers.length ? '<p class="setting-description">Check contacts against वार्तालाप. Only phone numbers are sent for matching.</p><button type="button" class="text-button" data-check-contacts>Check more contacts</button>' : '');
+    list.querySelectorAll('[data-action="pick-phonebook-contact"]').forEach(button => {
+      button.onclick = () => {
+        if (!active()) return;
+        const number = button.dataset.value;
+        const existing = known.get(number);
+        if (existing) return actions['pick-chat'](existing);
+        const form = dialog.querySelector('#phone-room-form');
+        if (!form) return;
+        relayOpenPhoneRoom([number], null, form, names.get(number));
+      };
+    });
+    const check = list.querySelector('[data-check-contacts]');
+    if (!check) return;
+    check.onclick = async () => {
+      check.disabled = true;
+      try {
+        const batch = numbers.slice(cursor, cursor + 30);
+        const result = await relayPhoneRequest('lookup', {numbers:batch});
+        if (!active()) return;
+        if (result.error === 'slow_down') return announce('Contact checks are limited. Try again in a minute.');
+        if (!Array.isArray(result.numbers)) throw Error();
+        for (const number of result.numbers) if (batch.includes(number)) registered.add(number);
+        cursor += batch.length;
+        renderMatches();
+      } catch {
+        if (active()) announce('Could not check contacts. Check the connection and try again.');
+      } finally { check.disabled = false; }
+    };
   }
+  renderMatches();
 }

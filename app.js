@@ -110,7 +110,7 @@ const settings = {
   ]},
   storage: {title: 'Storage and data', icon: 'storage', summary: 'Local media and data preferences', fields: [
     ['Reduced call data', 'Prefer lower data use for calls'],
-    ['Auto-download media', 'Download media automatically']
+    ['Auto-download media', 'Download incoming files without tapping Download']
   ]},
   accessibility: {title: 'Accessibility', icon: 'access', summary: 'Text size and motion', fields: [
     ['Larger message text', 'Increase the size of text in conversations'],
@@ -150,7 +150,7 @@ let toastTimer;
 const state = {};
 const demoPreferences = {
   'Enter to send': true, 'Show message wallpaper': true, 'Show online status': true,
-  'Read receipts': true, 'Message alerts': true, 'Call alerts': true
+  'Read receipts': true, 'Message alerts': true, 'Call alerts': true, 'Auto-download media': false
 };
 
 function restoreDemo(saved = {}, resetNavigation = true) {
@@ -440,7 +440,7 @@ function settingsRows() {
   const subtitle = relayPhoneRegistration ? (username ? '@' + username : '') : state.profile.about;
   return `${row({visual: avatar('you'), title: state.profile.name, subtitle: `<span>${escapeHtml(subtitle)}</span>`, end: icon('next'), action: 'setting', value: 'profile', selected: state.setting === 'profile'})}
     <h2 class="list-label">Preferences</h2>
-    ${Object.entries(settings).filter(([id]) => id !== 'profile' && !(relayPhoneRegistration && id === 'devices')).map(([id, item]) => row({
+    ${Object.entries(settings).filter(([id]) => id !== 'profile' && !(relayPhoneRegistration && ['devices', 'language'].includes(id))).map(([id, item]) => row({
       visual: `<span class="setting-icon">${icon(item.icon)}</span>`, title: item.title, subtitle: `<span>${item.summary}</span>`,
       end: `<span class="chevron">${icon('next')}</span>`, action: 'setting', value: id, selected: state.setting === id
     })).join('')}`;
@@ -519,7 +519,7 @@ function conversation() {
     previousDay = day;
     return separator + messageMarkup(message, id, index);
   }).join('') || '<p class="empty-list">No messages yet.</p>';
-  return `${title}<div data-chat-theme="${relayChatTheme(chat)}" class="message-scroll ${state.preferences['Show message wallpaper'] ? '' : 'no-wallpaper'} ${state.preferences['Larger message text'] ? 'large-text' : ''}"><div class="message-stack">${messages}</div></div>
+  return `${title}<div data-chat-theme="${relayChatTheme(chat)}" class="message-scroll ${state.preferences['Show message wallpaper'] ? '' : 'no-wallpaper'} ${state.preferences['Larger message text'] ? 'large-text' : ''}"><div class="message-stack">${messages}${relayPendingFileRows(id)}</div></div>
     ${state.blocked.includes(id) ? '<div class="composer blocked-note">You blocked this contact. Use conversation actions to unblock.</div>' : chat.liveTopic ? relayLiveComposer(id) : relayAndroidComposer()}
   `;
 }
@@ -581,7 +581,9 @@ function settingDetail() {
     body = `<details class="help-item"><summary>How do I select a chat?</summary><p>Press and hold a chat, right-click it, or choose its selection button.</p></details>
       <details class="help-item"><summary>About वार्तालाप</summary><p>${relayPhoneRegistration ? 'Chats stay on your device. Encrypted messages wait up to seven days for delivery. A clock means queued, one tick means sent, two mean delivered and blue ticks mean read.' : 'वार्तालाप is a messaging UI preview.'}</p></details>`;
   } else {
-    body = item.fields.map(([label, description]) => `<label class="setting-option"><span><strong>${label}</strong><small>${description}</small></span><input class="switch" type="checkbox" role="switch" data-preference="${label}" ${state.preferences[label] ? 'checked' : ''}></label>`).join('');
+    const unsupported = ['Show online status', 'Message alerts', 'Show previews', 'Reduced call data'];
+    body = item.fields.filter(([label]) => !relayPhoneRegistration || !unsupported.includes(label))
+      .map(([label, description]) => `<label class="setting-option"><span><strong>${label}</strong><small>${label === 'Call alerts' && relayPhoneRegistration ? 'Show incoming calls while the app is open' : description}</small></span><input class="switch" type="checkbox" role="switch" data-preference="${label}" ${state.preferences[label] ? 'checked' : ''}></label>`).join('');
     if (state.setting === 'privacy') {
       const blocked = state.blocked;
       body += `<h3 class="list-label">Blocked contacts</h3>${blocked.length ? blocked.map(id => `<div class="setting-option"><span>${escapeHtml(people[id].name)}</span><button class="text-button" type="button" data-action="unblock" data-value="${id}">Unblock</button></div>`).join('') : '<p class="setting-description">No blocked contacts.</p>'}`;
@@ -591,7 +593,7 @@ function settingDetail() {
         total + chat.messages.filter(message => message.file || message.scene || message.media?.key || message.media?.kind === 'gif').length, 0);
       body += `<p class="setting-description">${count} media items. ${relayAndroidApp
         ? 'Chats and attachments are stored privately on this device. Uninstalling वार्तालाप or clearing app data removes them.'
-        : 'Demo chats and media are stored in this browser.'}</p>`;
+        : relayPhoneRegistration ? 'Chats and media are stored in this browser.' : 'Demo chats and media are stored in this browser.'}</p>`;
     }
   }
   const backToSettings = desktopSettingsOpen() ? button('back', 'Back to Settings', 'desktop-settings-index', 'plain') : '';
@@ -755,6 +757,8 @@ function toggleChatProperty(property, ids, enabledLabel, disabledLabel) {
   const enabled = !ids.every(id => state.chats[id][property]);
   for (const id of ids) state.chats[id][property] = enabled;
   if (property === 'archived' && ids.includes(state.chat)) {
+    unlockedChat = null;
+    relayOpenedRoom = null;
     state.chat = null;
     state.mobileDetail = false;
   }
@@ -924,8 +928,33 @@ function confirmAction(title, text, action, value) {
   dialog.querySelector('[data-action="close-dialog"]').focus();
 }
 
-function setBlocked(ids, blocked) {
+async function setBlocked(ids, blocked) {
   const contacts = ids.filter(id => !people[id].group);
+  if (relayPhoneRegistration) {
+    const session = relaySession;
+    const connection = relayLiveConnection;
+    if (!relayIsLiveConnection(connection) || connection.changingBlock) return;
+    connection.changingBlock = true;
+    connection.blockRevision = (connection.blockRevision || 0) + 1;
+    let failed = false;
+    try {
+      for (const id of contacts) {
+        try {
+          const response = await relayPhoneRequest(blocked ? 'block' : 'unblock', {room: id.slice(5)});
+          if (relaySession !== session) return;
+          if (response.blocked !== blocked) throw Error();
+          state.blocked = blocked ? [...new Set([...state.blocked, id])] : state.blocked.filter(key => key !== id);
+          if (blocked) relayClearPendingAttachments(id);
+          saveDemo(true);
+        } catch { failed = true; }
+      }
+    } finally {
+      connection.changingBlock = false;
+    }
+    if (relaySession !== session) return;
+    finishAction(failed ? 'Some changes could not be saved. Try again when connected.' : blocked ? 'Contact blocked' : 'Contact unblocked');
+    return;
+  }
   state.blocked = blocked
     ? [...new Set([...state.blocked, ...contacts])]
     : state.blocked.filter(id => !contacts.includes(id));
