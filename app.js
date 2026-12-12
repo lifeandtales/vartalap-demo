@@ -96,7 +96,7 @@ const settings = {
   profile: {title: 'Profile', icon: 'person', summary: 'Name and about'},
   account: {title: 'Account', icon: 'key', summary: 'Account security and phone number'},
   privacy: {title: 'Privacy', icon: 'lock', summary: 'Blocked contacts, disappearing messages and read receipts', fields: [
-    ['Show online status', 'Let your contacts see when you’re online'],
+    ['Show online status', 'Share online and last seen in direct chats and show when you type'],
     ['Read receipts', 'Share when you’ve read a message']
   ]},
   lists: {title: 'Lists', icon: 'group', summary: 'Organize people and groups'},
@@ -160,6 +160,7 @@ const demoPreferences = {
 };
 
 function restoreDemo(saved = {}, resetNavigation = true) {
+  if (resetNavigation) clearMessageSelection();
   for (const id of Object.keys({...state.groups, ...state.connectedPeople})) delete people[id];
   Object.assign(state, {
     chats: saved.chats || structuredClone(initialChats),
@@ -171,6 +172,7 @@ function restoreDemo(saved = {}, resetNavigation = true) {
     profile: saved.profile || {name: 'Alex Rivera', about: 'Around for a chat'},
     preferences: {...demoPreferences, ...saved.preferences},
     shortcuts: saved.shortcuts || [], blocked: saved.blocked || [], chatLists: saved.chatLists || [],
+    reactionOutbox: Array.isArray(saved.reactionOutbox) ? saved.reactionOutbox : [],
     language: saved.language || 'English'
   });
   Object.assign(people, relayPhoneRegistration ? {} : demoPeople, state.groups, state.connectedPeople);
@@ -200,8 +202,8 @@ function restoreDemo(saved = {}, resetNavigation = true) {
 function saveDemo(durable = false) {
   const account = relayActiveAccount();
   if (!account) return false;
-  const {chats, stories, calls, groups, connectedPeople, phoneContacts, profile, preferences, shortcuts, blocked, chatLists, language} = state;
-  return relayStorage.saveData(account.id, {chats, stories, calls, groups, connectedPeople, phoneContacts, profile, preferences, shortcuts, blocked, chatLists, language}, durable);
+  const {chats, stories, calls, groups, connectedPeople, phoneContacts, profile, preferences, shortcuts, blocked, chatLists, language, reactionOutbox} = state;
+  return relayStorage.saveData(account.id, {chats, stories, calls, groups, connectedPeople, phoneContacts, profile, preferences, shortcuts, blocked, chatLists, language, reactionOutbox}, durable);
 }
 
 function escapeHtml(value) {
@@ -283,10 +285,11 @@ function chatRows() {
     const title = people[id].name;
     const last = chat.messages.at(-1);
     const preview = chat.lock ? icon('lock') + '<span>Locked chat</span>' :
-      (last ? relayLiveDeliveryLabel(last) : '') + '<span>' + escapeHtml(last?.text || 'No messages yet') + '</span>';
+      (last ? relayLiveDeliveryLabel(last) : '') + '<span>' + escapeHtml(last ? relayChatPreviewText(last) : 'No messages yet') + '</span>';
+    const typing = typingPreview(id);
     const visual = `<span class="avatar-wrap">${avatar(id)}${chosen ? `<span class="selection-check">${icon('tick')}</span>` : ''}</span>`;
     const selectButton = isPhoneLayout() || state.selecting ? '' : button('more', 'Select chat', 'select-chat', 'plain row-more', id);
-    return `<div class="chat-row${chosen ? ' chosen' : ''}">${row({visual, title, subtitle: preview, end, action: 'chat', value: id, selected: !state.selecting && state.chat === id, pressed: state.selecting ? chosen : undefined})}${selectButton}</div>`;
+    return `<div class="chat-row${chosen ? ' chosen' : ''}">${row({visual, title, subtitle: preview + typing, end, action: 'chat', value: id, selected: !state.selecting && state.chat === id, pressed: state.selecting ? chosen : undefined})}${selectButton}</div>`;
   });
   if (number && !state.selecting && relayActiveAccount()?.number !== number &&
       !relayPhonePerson(number, Object.keys(state.chats))) {
@@ -484,11 +487,14 @@ function header(title, subtitle = '', visual = '', actions = '', contactId = '')
   let identity = visual + heading;
   if (contactId) {
     const online = people[contactId].online;
+    const presence = relayPhoneRegistration && state.chats[contactId]?.liveTopic
+      ? `<span class="contact-subtitle" data-contact-presence="${contactId}" aria-live="polite">${escapeHtml(relayPresenceLabel(contactId))}</span>`
+      : `<span class="contact-subtitle ${online ? 'online' : ''}">${online ? 'Online' : 'Contact'}</span>`;
     identity = `<h2 class="contact-trigger-heading">
       <button class="contact-trigger" type="button" data-action="contact" data-value="${contactId}" aria-haspopup="dialog"
         aria-label="View contact profile for ${name}">${visual}
         <span class="detail-heading"><strong class="contact-name${people[contactId]?.phone === title ? ' number-name' : ''}">${name}</strong>
-          <span class="contact-subtitle ${online ? 'online' : ''}">${online ? 'Online' : 'Contact'}</span>
+          ${presence}
         </span>
       </button></h2><div class="contact-static">${visual}${heading}</div>`;
   }
@@ -511,19 +517,42 @@ function messageText(text) {
   return `<p>${escapeHtml(text)}</p>`;
 }
 
+function isEmojiOnlyMessage(value) {
+  if (typeof value !== 'string') return false;
+  const text = value.trim();
+  if (!text) return false;
+  // Match each cluster separately so ordinary digits, words and punctuation
+  // keep their message bubble even when the text also contains emoji.
+  const emoji = /(?:[0-9#*]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:(?![©®™])\p{Extended_Pictographic}\uFE0F?|[©®™]\uFE0F)\p{Emoji_Modifier}?(?:[\u{E0020}-\u{E007E}]+\u{E007F})?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)/uy;
+  const spaces = /\s*/y;
+  let offset = 0;
+  while (offset < text.length) {
+    emoji.lastIndex = offset;
+    if (!emoji.test(text)) return false;
+    spaces.lastIndex = emoji.lastIndex;
+    spaces.test(text);
+    offset = spaces.lastIndex;
+  }
+  return true;
+}
+
 function messageMarkup(message, id, index) {
+  const emojiOnly = !message.media && !message.scene && !message.file && !message.contactId && isEmojiOnlyMessage(message.text);
+  const art = message.media?.kind === 'sticker' || message.media?.kind === 'gif' || emojiOnly;
   const picture = message.scene ? `<span class="message-image scene scene-${message.scene}" role="img" aria-label="${escapeHtml(message.imageLabel || 'Sunrise over Cedar Ridge')}"></span>` : '';
   const attachment = message.file ? '<span class="file-label">Attachment</span>' : '';
   const shared = message.contactId && people[message.contactId] ? `<button class="shared-contact" type="button"
     data-action="contact" data-value="${message.contactId}" aria-haspopup="dialog">
     ${avatar(message.contactId)}<span><strong>${escapeHtml(people[message.contactId].name)}</strong><small>Shared contact</small></span>
   </button>` : '';
-  return `<article class="message ${message.sent ? 'sent' : ''}" data-message="${index}" data-chat-id="${id}">
+  const selected = messageIsSelected(message,id);
+  return `<article class="message${message.sent ? ' sent' : ''}${art ? ' message-art' : ''}${selected ? ' is-message-selected' : ''}" data-message="${index}" data-chat-id="${id}" tabindex="0" aria-keyshortcuts="Shift+F10"${selected ? ' aria-current="true"' : ''}>
     ${picture}${attachment}${shared || (message.media ? relayComposerMessage(message) : messageText(message.text))}
     ${message.liveId && !message.sent && people[id].group ? `<span class="file-label">${escapeHtml(relayLiveSenderLabel(message))}</span>` : ''}
     <time>${message.starred ? icon('star') : ''}${escapeHtml(message.time)}${message.sent && !message.liveId ? icon('check') : ''}${relayLiveDeliveryLabel(message)}</time>
     ${message.media || /^https?:/.test(message.text) ? button('forward','Forward message','forward','forward-message',index) : ''}
     <button type="button" class="message-star" data-action="star-message" data-value="${index}" aria-label="${message.starred ? 'Unstar message' : 'Star message'}" aria-pressed="${Boolean(message.starred)}">${icon('star')}</button>
+    ${relayReactionBadges(message,index)}
   </article>`;
 }
 
@@ -533,8 +562,11 @@ function conversation() {
   if (chatIsLocked(id)) return emptyPanel('lock', 'Locked chat', 'Select the chat and enter its PIN to open it.');
   if (!chat) return emptyPanel('chats', 'Your conversations', 'Choose a chat or start a new one.');
   const person = people[id];
-  const subtitle = person.group ? 'Group chat' : person.online ? 'Online' : 'Contact';
-  const title = header(person.name, `<p class="${person.online ? 'online' : ''}">${subtitle}</p>`, avatar(id),
+  const livePresence = relayPhoneRegistration && chat.liveTopic;
+  const subtitle = livePresence ? relayPresenceLabel(id) : person.group ? 'Group chat' : person.online ? 'Online' : 'Contact';
+  const selection = activeSelectedMessages(id);
+  const title = selection.length ? renderMessageSelectionHeader(selection) : header(person.name, livePresence ? `<p data-contact-presence="${id}" aria-live="polite">${escapeHtml(subtitle)}</p>`
+    : `<p class="${person.online ? 'online' : ''}">${subtitle}</p>`, avatar(id),
     (person.group || (chat.liveTopic && !relayPhoneRegistration) ? '' : button('video', 'Video call', 'start-video', 'plain', id) + button('calls', 'Voice call', 'start-call', 'plain', id)) +
     (isPhoneLayout() || chat.liveTopic ? androidChatActions(id) : button('more', 'Conversation actions', 'chat-menu', 'plain', id)), person.group ? '' : id);
   let previousDay;
@@ -551,7 +583,8 @@ function conversation() {
     previousDay = day;
     return separator + messageMarkup(message, id, index);
   }).join('') || '<p class="empty-list">No messages yet.</p>';
-  return `${title}<div data-chat-theme="${relayChatTheme(chat)}" class="message-scroll ${state.preferences['Show message wallpaper'] ? '' : 'no-wallpaper'} ${state.preferences['Larger message text'] ? 'large-text' : ''}"><div class="message-stack">${messages}${relayPendingFileRows(id)}</div></div>
+  const notice = chat.liveTopic ? relayChatNotice(id) : '';
+  return `${title}${selection.length ? '' : renderPinnedMessages(chat)}<div data-chat-theme="${relayChatTheme(chat)}" class="message-scroll ${state.preferences['Show message wallpaper'] ? '' : 'no-wallpaper'} ${state.preferences['Larger message text'] ? 'large-text' : ''}"><div class="message-stack">${notice}${messages}${relayPendingFileRows(id)}</div></div>
     ${state.blocked.includes(id) ? '<div class="composer blocked-note">You blocked this contact. Use conversation actions to unblock.</div>' : chat.liveTopic ? relayLiveComposer(id) : relayAndroidComposer()}
   `;
 }
@@ -624,7 +657,7 @@ function settingDetail() {
       <details class="help-item"><summary>Privacy and storage</summary><p>Chat history stays on this device. Attachment downloads and chat exports can create copies outside the app.</p></details>
       <details class="help-item"><summary>About वार्तालाप</summary><p>${relayPhoneRegistration ? 'Chats stay on your device. Encrypted messages wait up to seven days for delivery. A clock means queued, one tick means sent, two mean delivered and blue ticks mean read.' : 'वार्तालाप is a messaging UI preview.'}</p></details>`;
   } else {
-    const unsupported = ['Show online status', 'Message alerts', 'Show previews', 'Reduced call data'];
+    const unsupported = ['Message alerts', 'Show previews', 'Reduced call data'];
     body = item.fields.filter(([label]) => !relayPhoneRegistration || !unsupported.includes(label))
       .map(([label, description]) => `<label class="setting-option"><span><strong>${label}</strong><small>${label === 'Call alerts' && relayPhoneRegistration ? 'Show incoming calls while the app is open' : description}</small></span><input class="switch" type="checkbox" role="switch" data-preference="${label}" ${state.preferences[label] ? 'checked' : ''}></label>`).join('');
     if (state.setting === 'privacy') {
@@ -654,6 +687,7 @@ function settingDetail() {
 }
 
 function renderDetail(scrollToEnd = true) {
+  closeReactionPicker();
   const previous = detail.querySelector('#message');
   const draft = previous?.value;
   const chat = previous?.form.dataset.composerChat;
@@ -721,6 +755,8 @@ function mainMenuItems() {
 }
 
 function openTab(tab) {
+  clearMessageSelection();
+  relayStopTyping();
   unlockedChat = null;
   if (state.tab !== tab) {
     state.search = '';
@@ -735,6 +771,8 @@ function openTab(tab) {
 
 function openChat(id) {
   if (chatIsLocked(id)) return promptChatLock(id, 'open');
+  clearMessageSelection();
+  if (state.chat !== id) relayStopTyping();
   unlockedChat = state.chats[id]?.lock ? id : null;
   state.tab = 'chats';
   state.chat = id;
@@ -745,10 +783,15 @@ function openChat(id) {
   state.chats[id].unread = 0;
   saveDemo();
   render();
-  if (state.chats[id].liveTopic) relayUpdateLiveStatus();
+  if (state.chats[id].liveTopic) {
+    relayUpdateLiveStatus();
+    relayRefreshPhonePresence();
+  }
 }
 
 function openSetting(id) {
+  clearMessageSelection();
+  relayStopTyping();
   unlockedChat = null;
   state.tab = 'settings';
   state.setting = id;
@@ -1051,6 +1094,8 @@ const actions = {
     activeFilter?.scrollIntoView({block:'nearest',inline:'nearest'});
   },
   back: () => {
+    if (dismissMessageSelection()) return;
+    relayStopTyping();
     unlockedChat = null;
     state.mobileDetail = false;
     render({scrollToEnd: false});
@@ -1335,6 +1380,11 @@ document.addEventListener('change', event => {
     state.preferences[input.dataset.preference] = input.checked;
     document.body.classList.toggle('reduce-motion', Boolean(state.preferences['Reduce motion']));
     saveDemo();
+    if (input.dataset.preference === 'Show online status' && relayPhoneRegistration) {
+      if (!input.checked) relayStopTyping();
+      relayRefreshPhonePresence(relayLiveConnection, true);
+      relayRenderPhonePresence();
+    }
   } else if (input.id === 'relay-new-device-check') {
     relayToggleDeviceCheck(input);
   } else if (input.name === 'settings-color' && Object.hasOwn(relayChatThemes, input.value)) {
@@ -1436,10 +1486,11 @@ document.querySelector('#logo').innerHTML = icon('logo');
 
 if (relayAndroidApp) {
   window.relayAndroidBack = () => {
+    if (closeReactionPicker(true)) return true;
     if (dialog.open) {
       if (!dialog.dataset.profilePhotoSaving) dialog.close();
     }
-    else if (closeAndroidChatActions(true) || closeMainMenu(true)) return true;
+    else if (dismissMessageSelection() || closeAndroidChatActions(true) || closeMainMenu(true)) return true;
     else if (state.selecting) exitSelection();
     else if (state.tab === 'settings') state.setting ? actions['desktop-settings-index']() : actions['desktop-settings-close']();
     else if (state.mobileDetail) actions.back();

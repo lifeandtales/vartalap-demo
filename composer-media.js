@@ -164,10 +164,14 @@ function relayComposerMessage({media, text}) {
     return `<a class="composer-location" href="${map}">${icon('locationPin')}<span><b>${escapeHtml(text)}</b><small>${coordinates}</small></span></a>`;
   }
   if (typeof media.key !== 'string') return `<p>${escapeHtml(text)}</p>`;
-  return `<div class="chat-media" data-media-key="${escapeHtml(media.key)}" data-media-kind="${escapeHtml(media.kind)}" data-media-type="${escapeHtml(media.mimeType || '')}">
-    <span class="chat-media-name">${escapeHtml(text)}</span>
+  return `<div class="chat-media" data-media-key="${escapeHtml(media.key)}" data-media-kind="${escapeHtml(media.kind)}" data-media-type="${escapeHtml(media.mimeType || '')}" data-media-filename="${escapeHtml(text)}">
     <span class="chat-media-preview" aria-busy="true">Loading attachment…</span>
   </div>`;
+}
+
+function relayChatPreviewText(message) {
+  const labels = {image:'Photo', video:'Video', audio:'Audio', file:'Attachment', sticker:'Sticker', gif:'GIF'};
+  return Object.hasOwn(labels, message.media?.kind) ? labels[message.media.kind] : message.text;
 }
 
 const relayChatMediaUrls = new Map();
@@ -182,9 +186,10 @@ function relayLoadChatMedia(container) {
   const account = relayActiveAccount()?.id;
   if (!account) return;
   const prepare = element => {
-    const {mediaKey, mediaKind, mediaType} = element.dataset;
+    const {mediaKey, mediaKind, mediaType, mediaFilename} = element.dataset;
     const preview = element.querySelector('.chat-media-preview');
-    const name = element.querySelector('.chat-media-name').textContent;
+    const name = mediaFilename || 'Attachment';
+    const label = relayChatPreviewText({media:{kind:mediaKind},text:'Attachment'});
     const unavailable = () => {
       preview.setAttribute('aria-busy', 'false');
       preview.textContent = 'Preview unavailable';
@@ -213,11 +218,11 @@ function relayLoadChatMedia(container) {
       relayChatMediaUrls.set(element, url);
       const control = document.createElement(tag || 'a');
       if (tag) {
-        if (tag === 'img') control.alt = name;
+        if (tag === 'img') control.alt = label;
         else {
           control.controls = true;
           control.preload = 'metadata';
-          control.setAttribute('aria-label', name);
+          control.setAttribute('aria-label', label);
           if (tag === 'video') control.playsInline = true;
         }
         control.addEventListener(tag === 'img' ? 'load' : 'loadedmetadata', () => {

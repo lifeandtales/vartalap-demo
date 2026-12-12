@@ -30,6 +30,7 @@ function relayStopLiveChats() {
   endDirectCall(undefined, false);
   if (!connection) return;
   clearInterval(connection.timer);
+  resetPhoneActivity(connection);
   connection.client?.removeAllChannels().catch(() => {});
 }
 
@@ -282,7 +283,23 @@ function relayLiveStatus(id) {
 
 function relayUpdateLiveStatus() {
   const label = detail.querySelector('[data-live-status]');
-  if (label) label.textContent = relayLiveStatus(state.chat);
+  if (label) {
+    const activity = relayChatActivityLabel(state.chat);
+    label.textContent = activity;
+    label.hidden = !activity;
+  }
+}
+
+function relayChatActivityLabel(id) {
+  const status = relayLiveStatus(id);
+  return ['Unverified number · Encrypted messages','Encrypted messages','Private chat · Messages retry from this device'].includes(status) ? '' : status;
+}
+
+function relayChatNotice(id) {
+  const note = relayPhoneRegistration ? 'Unverified number · Encrypted messages' : 'Private chat · Encrypted messages';
+  const activity = relayChatActivityLabel(id);
+  return `<aside class="chat-notice"><span>${escapeHtml(note)}</span>
+    <span data-live-status role="status"${activity ? '' : ' hidden'}>${escapeHtml(activity)}</span></aside>`;
 }
 
 function relayLiveSenderLabel(message) {
@@ -318,7 +335,6 @@ function relayExpireRecipient(connection, key, peer, message) {
 
 function relayLiveComposer(id) {
   return `<div class="live-composer">
-    <p class="live-chat-status" data-live-status role="status">${relayLiveStatus(id)}</p>
     ${relayPhoneRegistration ? relayAndroidComposer() : `<form class="composer" id="message-form" data-composer-chat="${id}">
       <textarea id="message" rows="1" maxlength="2000" placeholder="Message…" aria-label="Message"></textarea>
       <button class="icon-button primary" type="submit" aria-label="Send message">${icon('send')}</button>

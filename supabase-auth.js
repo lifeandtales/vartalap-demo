@@ -7,7 +7,7 @@ function relaySupabaseAuth(path, options) {
   return relaySupabaseRequest('/auth/v1/' + path, options);
 }
 
-async function relaySupabaseRequest(path, {body, token, method = 'GET'} = {}) {
+async function relaySupabaseRequest(path, {body, token, method = 'GET', keepalive = false} = {}) {
   const headers = {apikey: relaySupabasePublishableKey};
   if (body) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = 'Bearer ' + token;
@@ -16,7 +16,7 @@ async function relaySupabaseRequest(path, {body, token, method = 'GET'} = {}) {
   try {
     const response = await fetch(relaySupabaseOrigin + path, {
       method, headers, body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal, cache: 'no-store', redirect: 'error'
+      signal: controller.signal, cache: 'no-store', redirect: 'error', keepalive
     });
     if (response.status === 204) return null;
     const data = await response.json().catch(() => null);

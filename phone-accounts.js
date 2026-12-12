@@ -177,7 +177,7 @@ async function relayReceivePhonePacket(connection, key, packet) {
   const me = relayLiveAccountUuid(connection.session.accountId);
   const peer = packet?.from;
   const route = connection.channels.get(key)?.get(peer)?.outbound;
-  if (!route || packet.to !== me || !['chat-text', 'chat-receipt', 'call-signal'].includes(packet.kind) ||
+  if (!route || packet.to !== me || !['chat-text', 'chat-receipt', 'call-signal', 'chat-activity'].includes(packet.kind) ||
       typeof packet.data !== 'string' || packet.data.length > 20000 ||
       typeof packet.iv !== 'string' || packet.iv.length !== 16) return;
   const decode = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
@@ -186,6 +186,7 @@ async function relayReceivePhonePacket(connection, key, packet) {
   const body = JSON.parse(new TextDecoder().decode(plaintext));
   const id = relayCanonicalLiveId(body?.id);
   if (!id || (packet.id && packet.id !== id) || !relayIsLiveConnection(connection)) return;
+  if (packet.kind === 'chat-activity') return receiveChatActivity(connection, key, peer, body);
   if (packet.kind === 'call-signal') return receiveCallSignal(key, peer, body);
   if (packet.kind === 'chat-text' && state.blocked.includes(key)) return;
   const args = {room: key.slice(5), peer, id};
@@ -193,6 +194,14 @@ async function relayReceivePhonePacket(connection, key, packet) {
     // Older clients only send a live receipt. Retire that envelope here too.
     relayAcceptLiveEvent(connection, key, peer, packet.kind, body);
     await relayDeliveryRequest('settle', args);
+    return;
+  }
+  if (body.reaction !== undefined) {
+    if (relayAcceptChatReaction(connection,key,peer,body.reaction)) await relayDeliveryRequest('ack',args);
+    return;
+  }
+  if (relayMessageWasDeleted(key,id,peer)) {
+    await relayDeliveryRequest('ack',args);
     return;
   }
   if (body.update !== undefined) {
@@ -234,7 +243,7 @@ function relayPendingFileRows(key) {
   if (!pending) return '';
   for (const [token, file] of pending) if (file.expires <= Date.now()) pending.delete(token);
   return [...pending].filter(([,file]) => file.key === key).map(([token,file]) =>
-    `<article class="message"><p>${escapeHtml(file.body.caption)}</p><button type="button" class="text-button" data-action="download-pending-file" data-value="${token}">Download attachment</button></article>`
+    `<article class="message"><p>${escapeHtml(relayChatPreviewText({media:file.body.media,text:'Attachment'}))}</p><button type="button" class="text-button" data-action="download-pending-file" data-value="${token}">Download attachment</button></article>`
   ).join('');
 }
 
@@ -269,7 +278,7 @@ async function relayStoreAndAckPhoneMessage(connection, key, peer, me, route, bo
 
 async function relaySendPhonePacket(connection, key, route, to, kind, body) {
   const from = relayLiveAccountUuid(connection.session.accountId);
-  if (kind === 'chat-text' && body.update === undefined) {
+  if (kind === 'chat-text' && body.update === undefined && body.reaction === undefined) {
     const message = state.chats[key]?.messages.find(item => item.sent && item.liveId === body.id);
     if (!message?.delivery.waiting.includes(to)) return;
     if (message.media) {
@@ -286,7 +295,12 @@ async function relaySendPhonePacket(connection, key, route, to, kind, body) {
   if (!relayIsLiveConnection(connection)) return;
   const encode = data => btoa(String.fromCharCode(...new Uint8Array(data)));
   const payload = {from, to, kind, iv: encode(iv), data: encode(sealed)};
-  if (kind === 'chat-text' && body.update !== undefined) {
+  if (kind === 'chat-text' && body.reaction !== undefined) {
+    const response = await relayDeliveryRequest('put', {room:key.slice(5),peer:to,id:body.id,
+      iv:payload.iv,data:payload.data,until:body.deadline});
+    if (response.status === 'delivered' || response.status === 'unavailable' || response.status === 'expired') return true;
+    if (response.status !== 'sent') return false;
+  } else if (kind === 'chat-text' && body.update !== undefined) {
     const response = await relayDeliveryRequest('put', {room:key.slice(5), peer:to, id:body.id,
       iv:payload.iv, data:payload.data, until:body.postedAt + 86400000});
     if (response.status !== 'sent') return response.status === 'delivered';
@@ -486,8 +500,10 @@ async function relaySyncPhoneRooms(connection) {
     if (sidebar.dataset.tab === 'chats') renderSidebar();
   }
   relayUpdateLiveStatus();
+  relayRefreshPhonePresence(connection);
   refreshVisiblePeerPhotos();
   relayFlushLiveQueue(connection);
+  flushChatReactions(connection);
   flushPrivateUpdates(connection);
   await relayPollPhoneMail(connection);
 }

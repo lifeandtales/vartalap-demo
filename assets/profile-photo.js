@@ -101,14 +101,15 @@ function loadPeerProfilePhotos() {
     if (!relayCanonicalLiveId(room) || state.blocked.includes('live-' + room)) continue;
     const cached = peerPhotos.get(room);
     if (cached?.next > Date.now() || cached?.loading) continue;
-    peerPhotos.set(room,{data:cached?.data,loading:true});
+    const request = {data:cached?.data,loading:true};
+    peerPhotos.set(room,request);
     peerPhotoRequests++;
     profilePhotoRequest('get',null,room).then(({data}) => {
-      if (session !== relaySession) return;
+      if (session !== relaySession || peerPhotos.get(room) !== request) return;
       peerPhotos.set(room,{data:isProfileJpeg(data) ? data : null,next:Date.now()+60000});
       renderPeerProfilePhoto(room);
     }).catch(error => {
-      if (session !== relaySession) return;
+      if (session !== relaySession || peerPhotos.get(room) !== request) return;
       peerPhotos.set(room,{data:error.status === 403 ? null : cached?.data,next:Date.now()+30000});
       if (error.status === 403) renderPeerProfilePhoto(room);
     }).finally(() => {
@@ -132,6 +133,20 @@ function clearPeerProfilePhoto(id) {
   if (!room) return;
   peerPhotos.delete(room);
   renderPeerProfilePhoto(room);
+}
+
+function relayInvalidatePeerProfilePhoto(id) {
+  const room = relayCanonicalLiveId(id.slice(5));
+  const connection = relayLiveConnection;
+  if (!room || state.blocked.includes(id) || !relayIsLiveConnection(connection)) return;
+  const changes = connection.photoSignalTimes ||= new Map();
+  const now = Date.now();
+  if (now - (changes.get(room) || 0) < 1500) return;
+  changes.set(room, now);
+  const cached = peerPhotos.get(room);
+  peerPhotos.set(room, {data:cached?.data,next:0});
+  pendingPeerPhotos.add(room);
+  loadPeerProfilePhotos();
 }
 
 actions['profile-photo-source'] = () => {
@@ -369,6 +384,9 @@ function openProfilePhotoCrop(original, session) {
       photoReadGeneration++;
       ownPhoto = {session,data:photo};
       renderOwnProfilePhoto();
+      for (const [key, chat] of Object.entries(state.chats)) {
+        if (chat.liveTopic?.startsWith('direct:')) relaySendChatActivity(relayLiveConnection,key,'photo',true);
+      }
       if (view.isConnected && dialog.open) dialog.close();
       announce('Profile photo saved');
     } catch (error) {

@@ -9,6 +9,10 @@ function shareTargets(except, direct = false) {
 // The picker holds the actual message rather than an array index that can
 // change while an attachment is being read or a disappearing message expires.
 function chooseShareTarget(message, source = state.chat) {
+  chooseShareTargets([message],source);
+}
+
+function chooseShareTargets(messages, source = state.chat) {
   const targets = shareTargets(source);
   showDialog(source ? 'Forward to' : 'Send photo to', targets.map(key => row({
     visual:avatar(key), title:people[key].name, subtitle:'', action:'send-copy', value:key
@@ -18,18 +22,23 @@ function chooseShareTarget(message, source = state.chat) {
     button.onclick = async () => {
       const chat = button.dataset.value;
       const target = {account, chat};
-      const allowed = () => relayComposerCanSend(target) && !chatIsLocked(chat) &&
+      const allowed = message => relayComposerCanSend(target) && !chatIsLocked(chat) &&
         (!source || (!chatIsLocked(source) && state.chats[source]?.messages.includes(message)));
-      if (!allowed()) return dialog.close();
+      if (!messages.every(allowed)) return dialog.close();
       dialog.querySelectorAll('[data-action="send-copy"]').forEach(b => b.disabled = true);
+      let sent = 0;
       try {
-        if (message.media?.key || message.photo) {
-          const file = message.photo || await relayReadChatMedia(message.media.key, message.media.mimeType);
-          if (!file || !allowed() || !button.isConnected || !dialog.open) throw Error();
-          await relayStoreChatFile(target, file, message.media?.kind || 'image', message.text);
-        } else if (!relayComposerSend(target, message.text, message.media)) throw Error();
-        announce('Added to ' + people[chat].name);
-      } catch { announce('Could not share this message'); }
+        for (const message of messages) {
+          if (!allowed(message) || !button.isConnected || !dialog.open) throw Error();
+          if (message.media?.key || message.photo) {
+            const file = message.photo || await relayReadChatMedia(message.media.key, message.media.mimeType);
+            if (!file || !allowed(message) || !button.isConnected || !dialog.open) throw Error();
+            await relayStoreChatFile(target, file, message.media?.kind || 'image', message.text);
+          } else if (!relayComposerSend(target, message.text, message.media)) throw Error();
+          sent++;
+        }
+        announce(messages.length === 1 ? 'Added to ' + people[chat].name : 'Forwarded ' + sent + ' messages');
+      } catch { announce(sent ? 'Forwarded ' + sent + ' of ' + messages.length + ' messages' : 'Could not forward the messages'); }
       if (button.isConnected && dialog.open) dialog.close();
     };
   });
