@@ -475,6 +475,7 @@ async function relaySyncPhoneRooms(connection) {
       if (!state.blocked.includes(key)) {
         state.blocked.push(key);
         relayClearPendingAttachments(key);
+        clearPeerProfilePhoto(key);
         changed = true;
       }
     }
@@ -485,6 +486,7 @@ async function relaySyncPhoneRooms(connection) {
     if (sidebar.dataset.tab === 'chats') renderSidebar();
   }
   relayUpdateLiveStatus();
+  refreshVisiblePeerPhotos();
   relayFlushLiveQueue(connection);
   flushPrivateUpdates(connection);
   await relayPollPhoneMail(connection);

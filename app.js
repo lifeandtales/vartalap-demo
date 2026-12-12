@@ -213,7 +213,10 @@ function initials(name) {
 }
 
 function avatar(id) {
-  const person = id === 'you' ? state.profile : people[id];
+  if (id === 'you') return profilePhotoAvatar();
+  const peerPhoto = profilePhotoPeerAvatar(id);
+  if (peerPhoto) return peerPhoto;
+  const person = people[id];
   const visible = person.group ? icon('group') : person.phoneContact ? icon('person') : escapeHtml(initials(person.name));
   return `<span class="avatar ${person.photo ? 'has-photo' : ''}" data-person="${id}" style="--photo:${person.photo || 'center'};--avatar-color:${person.color || '#e8eaff'}" aria-hidden="true">${visible}</span>`;
 }
@@ -450,7 +453,7 @@ function settingsRows() {
     ['Help and sharing', ['help', 'invite', 'updates']]
   ];
   return `<div class="settings-profile">
-    ${avatar('you')}<div class="settings-profile-text"><strong>${escapeHtml(name)}</strong>
+    <button type="button" class="profile-photo-trigger" data-action="setting" data-value="profile" aria-label="Open your profile">${avatar('you')}</button><div class="settings-profile-text"><strong>${escapeHtml(name)}</strong>
     ${state.profile.about ? `<p>${escapeHtml(state.profile.about)}</p>` : ''}</div>
     ${button('edit','Edit profile','setting','plain','profile')}</div>
     <label class="search-box settings-search">${icon('search')}<input id="search-settings" type="search" aria-label="Search settings" placeholder="Search settings"></label>
@@ -587,7 +590,8 @@ function settingDetail() {
   let body = '';
   if (state.setting === 'profile') {
     const username = relayActiveAccount()?.username;
-    body = `<div class="info-inner profile-form">${avatar('you')}<form id="profile-form">
+    body = `<div class="info-inner profile-form"><div class="profile-photo-editor">${avatar('you')}
+      ${relayPhoneRegistration ? button('edit','Change profile photo','profile-photo-source','primary profile-photo-pencil') : ''}</div><form id="profile-form">
       ${relayPhoneRegistration ? `<p class="account-number">${escapeHtml(state.profile.name)}</p>` : ''}
       ${relayPhoneRegistration || username ? `<label>Username${relayPhoneRegistration ? ' (optional)' : ''}<input class="text-field" name="username" value="${escapeHtml(username || '')}"
         maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" ${relayPhoneRegistration ? '' : 'required'}></label>` :
@@ -992,7 +996,10 @@ async function setBlocked(ids, blocked) {
           if (relaySession !== session) return;
           if (response.blocked !== blocked) throw Error();
           state.blocked = blocked ? [...new Set([...state.blocked, id])] : state.blocked.filter(key => key !== id);
-          if (blocked) relayClearPendingAttachments(id);
+          if (blocked) {
+            relayClearPendingAttachments(id);
+            clearPeerProfilePhoto(id);
+          }
           saveDemo(true);
         } catch { failed = true; }
       }
@@ -1421,14 +1428,17 @@ sidebar.addEventListener('contextmenu', event => {
 dialog.addEventListener('click', event => {
   if (event.target !== dialog) return;
   const bounds = dialog.getBoundingClientRect();
-  if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
+  if (!dialog.dataset.profilePhotoSaving &&
+      (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) dialog.close();
 });
 
 document.querySelector('#logo').innerHTML = icon('logo');
 
 if (relayAndroidApp) {
   window.relayAndroidBack = () => {
-    if (dialog.open) dialog.close();
+    if (dialog.open) {
+      if (!dialog.dataset.profilePhotoSaving) dialog.close();
+    }
     else if (closeAndroidChatActions(true) || closeMainMenu(true)) return true;
     else if (state.selecting) exitSelection();
     else if (state.tab === 'settings') state.setting ? actions['desktop-settings-index']() : actions['desktop-settings-close']();

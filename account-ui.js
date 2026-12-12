@@ -285,7 +285,10 @@ function relayShowWorkspace(session) {
   headerActions.querySelector('.header-camera').innerHTML = icon('chatCamera');
   relayRestoreAccountData(session);
   render({keepScroll: false});
-  if (relayPhoneRegistration) return relayStartLiveChats(session);
+  if (relayPhoneRegistration) {
+    refreshOwnProfilePhoto(session);
+    return relayStartLiveChats(session);
+  }
   if (relayConnectedAuth) {
     clearTimeout(connectedExpiryTimer);
     connectedExpiryTimer = setTimeout(() => relayLeaveSession('Your sign-in expired. Request a new code.'), Math.max(0, session.expiresAt - Date.now()));
