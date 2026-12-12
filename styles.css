@@ -911,6 +911,35 @@ body { -webkit-font-smoothing: antialiased; }
 .update-targets input { accent-color: var(--accent); width: 18px; height: 18px; }
 .message .forward-message { position: absolute; top: 50%; left: calc(100% + 6px); transform: translateY(-50%); display: grid; width: 34px; height: 34px; border-radius: 50%; color: #47635c; background: #ffffffda; box-shadow: 0 1px 4px #1439311a; }
 .message.sent .forward-message { left: auto; right: calc(100% + 6px); }
+
+.settings-index { background: var(--canvas); }
+.settings-index .settings-card { gap: 14px; padding: 0; border: 0; background: transparent; }
+.settings-profile {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center; gap: 14px; padding: clamp(16px, 3vw, 26px);
+  background: linear-gradient(125deg, #d9f5ed, #edf8f4 72%);
+  border: 1px solid #d2eae1; border-radius: 18px;
+}
+.settings-profile .avatar { width: 58px; height: 58px; background-color: var(--paper); color: var(--accent-ink); }
+.settings-profile-text { min-width: 0; overflow-wrap: anywhere; }
+.settings-profile-text strong { display: block; font-size: clamp(18px, 3.3vw, 23px); line-height: 1.25; }
+.settings-profile-text p { margin-top: 4px; color: var(--muted); font-size: 14px; }
+.settings-profile .icon-button { width: 44px; height: 44px; }
+.settings-search { margin: 0; background: var(--paper); border: 1px solid var(--line); min-height: 44px; }
+.settings-section { padding: 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; }
+.settings-section h3 { padding: 6px 9px; color: var(--muted); font-size: 13px; }
+.settings-section .list-row { width: 100%; min-height: 58px; }
+.settings-section .row-subtitle > span { white-space: normal; overflow-wrap: anywhere; }
+.settings-action { width: 100%; text-align: left; }
+.settings-action:hover { background: var(--lavender); }
+.settings-colors, .settings-list-members { border: 1px solid var(--line); border-radius: 12px; min-inline-size: 0; padding: 9px; }
+.settings-colors .setting-option { justify-content: flex-start; }
+.settings-colors input { margin-inline-start: auto; }
+.settings-list-members { display: grid; gap: 5px; max-height: 40vh; overflow: auto; }
+.settings-list-members label { display: flex; align-items: center; min-height: 44px; gap: 8px; overflow-wrap: anywhere; }
+.message-scroll[data-chat-theme]:not([data-chat-theme="relay"]) { background-color: var(--chat-color); }
+.message-scroll[data-chat-theme]:not([data-chat-theme="relay"], .no-wallpaper) { background-image: radial-gradient(var(--chat-dots) .85px, transparent .85px); }
+.message-scroll[data-chat-theme]:not([data-chat-theme="relay"]) .message.sent { background: var(--chat-bubble); border-color: var(--chat-bubble); }
 .message:has(.forward-message) { max-width: min(calc(100% - 46px), 460px); }
 .message:has(.forward-message) .message-star { top: auto; bottom: calc(50% + 18px); }
 [data-layout="phone"] .contact-name.number-name { font-size: clamp(12px, 3.7vw, 16px); font-weight: 650; }

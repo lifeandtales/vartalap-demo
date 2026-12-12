@@ -94,13 +94,16 @@ const initialCalls = [
 
 const settings = {
   profile: {title: 'Profile', icon: 'person', summary: 'Name and about'},
-  account: {title: 'Account', icon: 'key', summary: 'Phone number and sign-in options'},
-  privacy: {title: 'Privacy', icon: 'lock', summary: 'Visibility, read receipts and blocked contacts', fields: [
+  account: {title: 'Account', icon: 'key', summary: 'Account security and phone number'},
+  privacy: {title: 'Privacy', icon: 'lock', summary: 'Blocked contacts, disappearing messages and read receipts', fields: [
     ['Show online status', 'Let your contacts see when you’re online'],
     ['Read receipts', 'Share when you’ve read a message']
   ]},
-  chats: {title: 'Chats', icon: 'chats', summary: 'Appearance and chat history', fields: [
-    ['Enter to send', 'Send messages with Enter on a physical keyboard'],
+  lists: {title: 'Lists', icon: 'group', summary: 'Organize people and groups'},
+  chats: {title: 'Chats', icon: 'chats', summary: 'Chat history, backup and typing', fields: [
+    ['Enter to send', 'Send messages with Enter on a physical keyboard']
+  ]},
+  appearance: {title: 'Appearance', icon: 'palette', summary: 'Chat colors and wallpaper', fields: [
     ['Show message wallpaper', 'Display the dotted background in conversations']
   ]},
   notifications: {title: 'Notifications', icon: 'bell', summary: 'Message and call alerts', fields: [
@@ -112,13 +115,16 @@ const settings = {
     ['Reduced call data', 'Prefer lower data use for calls'],
     ['Auto-download media', 'Download incoming files without tapping Download']
   ]},
+  family: {title: 'Parental controls', icon: 'shield', summary: 'Family safety and account controls'},
   accessibility: {title: 'Accessibility', icon: 'access', summary: 'Text size and motion', fields: [
     ['Larger message text', 'Increase the size of text in conversations'],
     ['Reduce motion', 'Avoid animated transitions']
   ]},
   language: {title: 'App language', icon: 'globe', summary: 'Preferred language'},
-  devices: {title: 'Linked devices', icon: 'devices', summary: 'Manage other sessions'},
-  help: {title: 'Help', icon: 'help', summary: 'Using वार्तालाप and about this preview'}
+  help: {title: 'Help and feedback', icon: 'help', summary: 'Help centre and privacy information'},
+  invite: {title: 'Invite a friend', icon: 'group', summary: 'Share the desktop app'},
+  updates: {title: 'App updates', icon: 'storage', summary: 'Release information'},
+  devices: {title: 'Linked devices', icon: 'devices', summary: 'Manage other sessions'}
 };
 
 const tabs = [['chats', 'Chats'], ['stories', 'Updates'], ['calls', 'Calls']];
@@ -431,19 +437,42 @@ function renderSidebar() {
       end: `<span class="chevron">${icon(call.video ? 'video' : 'calls')}</span>`, action: 'call-details', value: i, selected: state.call === i
     })).join('') || '<p class="empty-list">Your recent calls will appear here.</p>'}</div>`;
   } else {
-    sidebar.innerHTML = `${heading('Settings')}<div class="list">${settingsRows()}</div>`;
+    sidebar.innerHTML = `${heading('Settings')}<div class="list"></div>`;
   }
 }
 
 function settingsRows() {
   const username = relayActiveAccount()?.username;
-  const subtitle = relayPhoneRegistration ? (username ? '@' + username : '') : state.profile.about;
-  return `${row({visual: avatar('you'), title: state.profile.name, subtitle: `<span>${escapeHtml(subtitle)}</span>`, end: icon('next'), action: 'setting', value: 'profile', selected: state.setting === 'profile'})}
-    <h2 class="list-label">Preferences</h2>
-    ${Object.entries(settings).filter(([id]) => id !== 'profile' && !(relayPhoneRegistration && ['devices', 'language'].includes(id))).map(([id, item]) => row({
-      visual: `<span class="setting-icon">${icon(item.icon)}</span>`, title: item.title, subtitle: `<span>${item.summary}</span>`,
-      end: `<span class="chevron">${icon('next')}</span>`, action: 'setting', value: id, selected: state.setting === id
-    })).join('')}`;
+  const name = username ? '@' + username : state.profile.name;
+  const sections = [
+    ['Your account', ['account', 'privacy', 'lists']],
+    ['Make it yours', ['chats', 'appearance', 'notifications', 'storage', 'family', 'accessibility', 'language']],
+    ['Help and sharing', ['help', 'invite', 'updates']]
+  ];
+  return `<div class="settings-profile">
+    ${avatar('you')}<div class="settings-profile-text"><strong>${escapeHtml(name)}</strong>
+    ${state.profile.about ? `<p>${escapeHtml(state.profile.about)}</p>` : ''}</div>
+    ${button('edit','Edit profile','setting','plain','profile')}</div>
+    <label class="search-box settings-search">${icon('search')}<input id="search-settings" type="search" aria-label="Search settings" placeholder="Search settings"></label>
+    ${sections.map(([title, ids]) => `<section class="settings-section"><h3>${title}</h3>${ids.map(id => {
+      const item = settings[id];
+      return row({
+        visual: `<span class="setting-icon">${icon(item.icon)}</span>`, title: item.title, subtitle: `<span>${item.summary}</span>`,
+        end: `<span class="chevron">${icon('next')}</span>`, action: 'setting', value: id
+      });
+    }).join('')}</section>`).join('')}
+    <p class="empty-list settings-no-results" hidden>No matching settings.</p>`;
+}
+
+function settingsHeader(title, action, label) {
+  return `<header class="detail-header">${button('back',label,action,'plain')}<div class="detail-heading"><h2>${escapeHtml(title)}</h2></div></header>`;
+}
+
+function settingsChatChooser(title, action) {
+  const chats = Object.keys(state.chats).filter(id => people[id] && !state.chats[id].hiddenLocally && !state.chats[id].lock);
+  showDialog(title, chats.map(id => row({visual:avatar(id),title:people[id].name,
+    subtitle:action === 'profile-disappearing' ? relayDisappearingLabels[state.chats[id].disappearing] || 'Off' : '',
+    action,value:id})).join('') || '<p>No eligible chats on this device.</p>');
 }
 
 function header(title, subtitle = '', visual = '', actions = '', contactId = '') {
@@ -554,10 +583,7 @@ function callDetails() {
 
 function settingDetail() {
   const item = settings[state.setting];
-  const backToChats = desktopSettingsOpen() ? button('close', 'Return to Chats', 'desktop-settings-close', 'plain') : '';
-  if (!item) return desktopSettingsOpen()
-    ? `${header('Settings', '', '', backToChats)}<div class="settings-pane"><div class="settings-card desktop-settings-list">${settingsRows()}</div></div>`
-    : emptyPanel('settings', 'Make वार्तालाप yours', 'Choose a setting to view its options.');
+  if (!item) return `${settingsHeader('Settings','desktop-settings-close','Return to Chats')}<div class="settings-pane settings-index"><div class="settings-card desktop-settings-list">${settingsRows()}</div></div>`;
   let body = '';
   if (state.setting === 'profile') {
     const username = relayActiveAccount()?.username;
@@ -571,14 +597,27 @@ function settingDetail() {
       <button class="primary-button" type="submit">Save profile</button>
     </form></div>`;
   } else if (state.setting === 'language') {
-    body = `<p class="setting-description">Choose a language preference for this device. This preview displays English.</p>
-      ${['English', 'Hindi', 'Spanish', 'French'].map(language => `<label class="setting-option"><span>${language}</span><input type="radio" name="language" value="${language}" ${state.language === language ? 'checked' : ''}></label>`).join('')}`;
+    body = '<div class="setting-option"><span><strong>Interface language</strong><small>English is available in this build.</small></span><span>English</span></div>';
   } else if (state.setting === 'account') {
-    body = relayAccountSettings();
+    body = relayAccountSettings() + (relayPhoneRegistration ? `
+      <details class="help-item"><summary>Account security</summary><p>Your account key is saved on this device. Phone number ownership is currently unverified.</p></details>
+      <details class="help-item"><summary>Change number</summary><p>Changing a registered number is unavailable in this build.</p></details>` : '');
+  } else if (state.setting === 'lists') {
+    body = `<button type="button" class="primary-button" data-action="settings-edit-list">New list</button>
+      ${state.chatLists.map(list => row({visual:`<span class="setting-icon">${icon('group')}</span>`,title:list.name,
+        subtitle:`${list.chats.length} chats`, action:'settings-edit-list',value:list.id,end:icon('next')})).join('') ||
+      '<p class="setting-description">Create a list to filter your direct and group chats.</p>'}`;
+  } else if (state.setting === 'family') {
+    body = '<p class="setting-description">Family supervision is unavailable in this build. Privacy settings include controls for blocking contacts and read receipts.</p>';
+  } else if (state.setting === 'invite') {
+    body = '<p class="setting-description">Share the Vartalap desktop app with a friend.</p><button class="primary-button" data-action="settings-invite" type="button">Share app link</button>';
+  } else if (state.setting === 'updates') {
+    body = '<p class="setting-description">Desktop updates load when you reopen the website or refresh this tab. Android test builds are distributed through the project release.</p><a class="text-button" href="https://github.com/lifeandtales/whatsapp-alternative/releases" target="_blank" rel="noopener noreferrer">View release notes on GitHub</a>';
   } else if (state.setting === 'devices') {
     body = relayDeviceSettings();
   } else if (state.setting === 'help') {
     body = `<details class="help-item"><summary>How do I select a chat?</summary><p>Press and hold a chat, right-click it, or choose its selection button.</p></details>
+      <details class="help-item"><summary>Privacy and storage</summary><p>Chat history stays on this device. Attachment downloads and chat exports can create copies outside the app.</p></details>
       <details class="help-item"><summary>About वार्तालाप</summary><p>${relayPhoneRegistration ? 'Chats stay on your device. Encrypted messages wait up to seven days for delivery. A clock means queued, one tick means sent, two mean delivered and blue ticks mean read.' : 'वार्तालाप is a messaging UI preview.'}</p></details>`;
   } else {
     const unsupported = ['Show online status', 'Message alerts', 'Show previews', 'Reduced call data'];
@@ -587,6 +626,17 @@ function settingDetail() {
     if (state.setting === 'privacy') {
       const blocked = state.blocked;
       body += `<h3 class="list-label">Blocked contacts</h3>${blocked.length ? blocked.map(id => `<div class="setting-option"><span>${escapeHtml(people[id].name)}</span><button class="text-button" type="button" data-action="unblock" data-value="${id}">Unblock</button></div>`).join('') : '<p class="setting-description">No blocked contacts.</p>'}`;
+      body += `<button type="button" class="setting-option settings-action" data-action="settings-disappearing"><span><strong>Disappearing messages</strong><small>Choose a timer for a conversation</small></span>${icon('next')}</button>`;
+    }
+    if (state.setting === 'chats') {
+      body += `<button type="button" class="setting-option settings-action" data-action="settings-history"><span><strong>Chat history</strong><small>Export a text transcript</small></span>${icon('next')}</button>
+        <details class="help-item"><summary>Chat backup</summary><p>Cloud backup and restore are unavailable. An exported transcript is a separate readable copy of the chat and cannot restore your account or attachment history.</p></details>`;
+    }
+    if (state.setting === 'appearance') {
+      const current = state.preferences['Chat color'] || 'relay';
+      body += `<fieldset class="settings-colors"><legend>Default chat color</legend>${Object.entries(relayChatThemes).map(([key,label]) =>
+        `<label class="setting-option"><span class="theme-swatch" data-chat-theme="${key}"></span><span>${label}</span>
+        <input type="radio" name="settings-color" value="${key}" ${key === current ? 'checked' : ''}></label>`).join('')}</fieldset>`;
     }
     if (state.setting === 'storage') {
       const count = Object.values(state.chats).reduce((total, chat) =>
@@ -596,8 +646,7 @@ function settingDetail() {
         : relayPhoneRegistration ? 'Chats and media are stored in this browser.' : 'Demo chats and media are stored in this browser.'}</p>`;
     }
   }
-  const backToSettings = desktopSettingsOpen() ? button('back', 'Back to Settings', 'desktop-settings-index', 'plain') : '';
-  return `${header(item.title, '', backToSettings, backToChats)}<div class="settings-pane"><div class="settings-card">${body}</div></div>`;
+  return `${settingsHeader(item.title,'desktop-settings-index','Back to Settings')}<div class="settings-pane"><div class="settings-card">${body}</div></div>`;
 }
 
 function renderDetail(scrollToEnd = true) {
@@ -662,7 +711,6 @@ function mainMenuItems() {
   return [
     menuItem('New group', 'new-group', '', 'group'),
     menuItem('Starred messages', 'starred', '', 'star'),
-    relayPhoneRegistration ? '' : menuItem('Linked devices', 'menu-setting', 'devices', 'devices'),
     menuItem('Chat shortcuts', 'shortcuts', '', 'pin'),
     menuItem('Settings', 'menu-setting', '', 'settings')
   ].join('');
@@ -676,8 +724,8 @@ function openTab(tab) {
     state.selected.clear();
   }
   state.tab = tab;
-  if (desktopSettingsOpen()) state.setting = null;
-  state.mobileDetail = false;
+  if (tab === 'settings') state.setting = null;
+  state.mobileDetail = tab === 'settings';
   render({keepScroll: false});
 }
 
@@ -1148,6 +1196,19 @@ const actions = {
     announce('Demo call ended');
   },
   setting: openSetting,
+  'settings-disappearing': () => settingsChatChooser('Disappearing messages', 'profile-disappearing'),
+  'settings-history': () => settingsChatChooser('Export a chat', 'profile-export'),
+  'settings-invite': async () => {
+    const url = 'https://lifeandtales.github.io/vartalap-demo/';
+    const showLink = () => showDialog('Invite a friend', `<a href="${url}" rel="noopener noreferrer" target="_blank">Open Vartalap desktop</a>`);
+    try {
+      if (navigator.share) await navigator.share({title:'वार्तालाप', url});
+      else if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(url); announce('App link copied'); }
+      else showLink();
+    } catch (error) {
+      if (error.name !== 'AbortError') showLink();
+    }
+  },
   'desktop-settings-index': () => {
     state.setting = null;
     renderDetail();
@@ -1239,6 +1300,18 @@ document.addEventListener('submit', event => {
 });
 
 document.addEventListener('input', event => {
+  if (event.target.id === 'search-settings') {
+    const term = event.target.value.trim().toLowerCase();
+    let count = 0;
+    for (const section of detail.querySelectorAll('.settings-section')) {
+      for (const entry of section.querySelectorAll('.list-row')) {
+        entry.hidden = !entry.textContent.toLowerCase().includes(term);
+        if (!entry.hidden) count++;
+      }
+      section.hidden = !section.querySelector('.list-row:not([hidden])');
+    }
+    detail.querySelector('.settings-no-results').hidden = count > 0;
+  }
   if (event.target.id === 'search') {
     state.search = event.target.value;
     sidebar.querySelector('#chat-list').innerHTML = chatRows();
@@ -1257,10 +1330,9 @@ document.addEventListener('change', event => {
     saveDemo();
   } else if (input.id === 'relay-new-device-check') {
     relayToggleDeviceCheck(input);
-  } else if (input.name === 'language') {
-    state.language = input.value;
+  } else if (input.name === 'settings-color' && Object.hasOwn(relayChatThemes, input.value)) {
+    state.preferences['Chat color'] = input.value;
     saveDemo();
-    announce('Language preference saved');
   } else if (input.id === 'attachment' && input.files[0]) {
     const file = input.files[0];
     input.value = '';
@@ -1359,6 +1431,7 @@ if (relayAndroidApp) {
     if (dialog.open) dialog.close();
     else if (closeAndroidChatActions(true) || closeMainMenu(true)) return true;
     else if (state.selecting) exitSelection();
+    else if (state.tab === 'settings') state.setting ? actions['desktop-settings-index']() : actions['desktop-settings-close']();
     else if (state.mobileDetail) actions.back();
     else if (state.tab !== 'chats') openTab('chats');
     else return false;

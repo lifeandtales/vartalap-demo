@@ -21,7 +21,9 @@ let expiryTimer;
 let sharedCategory = 'media';
 
 function relayChatTheme(chat) {
-  return Object.hasOwn(relayChatThemes, chat.theme) ? chat.theme : 'relay';
+  if (Object.hasOwn(relayChatThemes, chat.theme)) return chat.theme;
+  const preferred = state.preferences['Chat color'];
+  return Object.hasOwn(relayChatThemes, preferred) ? preferred : 'relay';
 }
 
 function relayScheduleExpiry() {

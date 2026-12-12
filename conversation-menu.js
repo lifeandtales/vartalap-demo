@@ -149,6 +149,54 @@ formActions['new-chat-list-form'] = form => {
   finishAction('Added to ' + name);
 };
 
+actions['settings-edit-list'] = id => {
+  const list = state.chatLists.find(item => item.id === id);
+  const chats = Object.keys(state.chats).filter(key => people[key] && !state.chats[key].hiddenLocally);
+  showDialog(list ? 'Edit list' : 'New list', `<form id="settings-list-form" class="auth-form" data-list="${list?.id || ''}">
+    <label class="field-label">List name<input class="text-field" name="name" value="${escapeHtml(list?.name || '')}" maxlength="30" required></label>
+    ${chats.length ? `<fieldset class="settings-list-members"><legend>People and groups</legend>${chats.map(key =>
+      `<label><input name="chat" type="checkbox" value="${escapeHtml(key)}" ${list?.chats.includes(key) ? 'checked' : ''}>${escapeHtml(people[key].name)}</label>`).join('')}</fieldset>` :
+      '<p class="setting-description">You can add chats when they appear in your chat list.</p>'}
+    <p class="form-feedback" role="alert"></p>
+    <button type="submit" class="primary-button">Save list</button>
+    ${list ? `<button type="button" class="text-button" data-action="settings-remove-list" data-value="${list.id}">Remove list</button>` : ''}
+  </form>`);
+};
+
+formActions['settings-list-form'] = form => {
+  const fields = new FormData(form);
+  const name = String(fields.get('name')).trim();
+  const id = form.dataset.list;
+  const chats = [...new Set(fields.getAll('chat'))].filter(key => state.chats[key] && people[key]);
+  const taken = ['All','Unread','Businesses','Favourites','Groups','Archived',
+    ...state.chatLists.filter(list => list.id !== id).map(list => list.name)];
+  if (!name || name.length > 30 || taken.some(item => item.toLowerCase() === name.toLowerCase())) {
+    form.querySelector('.form-feedback').textContent = 'Choose a unique list name of up to 30 characters.';
+    return;
+  }
+  const previous = state.chatLists;
+  const list = {id:id || 'list-' + relayId(),name,chats};
+  state.chatLists = id ? previous.map(item => item.id === id ? list : item) : [...previous,list];
+  if (!saveDemo(true)) {
+    state.chatLists = previous;
+    form.querySelector('.form-feedback').textContent = 'Could not save this list on this device.';
+    return;
+  }
+  finishAction('List saved');
+};
+
+actions['settings-remove-list'] = id => confirmAction('Remove list', 'This removes the list filter. Your chats stay in Chats.', 'settings-confirm-remove-list', id);
+actions['settings-confirm-remove-list'] = id => {
+  const previous = state.chatLists;
+  state.chatLists = previous.filter(list => list.id !== id);
+  if (!saveDemo(true)) {
+    state.chatLists = previous;
+    return announce('Could not remove this list.');
+  }
+  if (state.filter === id) state.filter = 'all';
+  finishAction('List removed');
+};
+
 dialog.addEventListener('input', event => {
   if (event.target.id === 'conversation-search') renderConversationSearchResults();
 });
