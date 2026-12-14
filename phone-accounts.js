@@ -150,9 +150,11 @@ function relayPacketParams(route, sender, recipient, event, iv) {
 function relaySubscribePhoneRoom(connection, key, room) {
   const channel = connection.client.channel(room.route, {config: {private: true, broadcast: {ack: true, self: false}}});
   const peers = new Map();
+  const me = relayLiveAccountUuid(connection.session.accountId);
   for (const peer of room.peers) {
     const outbound = {channel, status: 'CONNECTING', route: room.route,
-      key: relayRoomKey(peer.public_key).catch(() => null)};
+      key: relayRoomKey(peer.public_key).catch(() => null),
+      previewKey: relayDerivePushPreviewKey(peer.public_key, room.id, [me, peer.id]).catch(() => null)};
     peers.set(peer.id, {outbound});
   }
   connection.channels.set(key, peers);
@@ -347,9 +349,11 @@ async function relaySendPhonePacket(connection, key, route, to, kind, body) {
     const message = state.chats[key]?.messages.find(item => item.sent && item.liveId === body.id);
     if (!message?.delivery.waiting.includes(to)) return;
     message.delivery.deadline ||= Math.min(message.expiresAt || Infinity, Date.now() + 7 * 86400000);
+    const preview = await relayEncryptPushPreview(route, key.slice(5), from, message);
+    if (!relayIsLiveConnection(connection)) return;
     const response = await relayDeliveryRequest('put', {
       room: key.slice(5), peer: to, id: body.id, iv: payload.iv, data: payload.data,
-      until: message.delivery.deadline
+      until: message.delivery.deadline, preview
     });
     if (!relayIsLiveConnection(connection)) return;
     if (response.status === 'delivered') {
